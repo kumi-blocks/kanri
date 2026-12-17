@@ -147,3 +147,28 @@ func TestAuditTombstonesARemovedTenantStillInTheTopic(t *testing.T) {
 		t.Fatal("removed tenant still in the registry")
 	}
 }
+
+// TestQuarantinedEventDoesNotHoldTheCheckpoint: a message the relay gave up on stays out of the digest, which still
+// matches the topic, and the heartbeat keeps going.
+func TestQuarantinedEventDoesNotHoldTheCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	h.createStarterPlan()
+	a := h.createTenant("A")
+	h.publish()
+	before := len(h.readCheckpoints())
+
+	b := h.createTenant("B")
+	if _, err := h.pool.Exec(h.ctx, `UPDATE outbox SET attempts = 20, last_error = 'broker refused' WHERE published_at IS NULL`); err != nil {
+		t.Fatal(err)
+	}
+	h.publish()
+	checkpoints := h.readCheckpoints()
+	if len(checkpoints) != before+1 || checkpoints[len(checkpoints)-1].Tenants != 1 {
+		t.Fatalf("checkpoints = %+v, want one more with only tenant A", checkpoints)
+	}
+	reg := h.startFeed()
+	h.waitForStatus(reg, a, "provisioning")
+	if _, ok := reg.Lookup(b); ok || !reg.Matches(checkpoints[len(checkpoints)-1]) {
+		t.Fatalf("registry has B %v, or does not match the checkpoint", ok)
+	}
+}

@@ -24,8 +24,9 @@ const (
 // Registry is the outbox of kanri.tenant.v1 and its publication state. Only one replica publishes at a time, under
 // an advisory lock, so the single partition gets one order (ADR 13 section 4).
 type Registry struct {
-	db    *pgtx.DB
-	topic string
+	db          *pgtx.DB
+	topic       string
+	maxAttempts int
 }
 
 var (
@@ -35,7 +36,7 @@ var (
 )
 
 func NewRegistry(db *pgtx.DB, topic string) *Registry {
-	return &Registry{db: db, topic: topic}
+	return &Registry{db: db, topic: topic, maxAttempts: relay.DefaultMaxAttempts}
 }
 
 // AppendTenantEvent writes the event in the outbox. The actor goes to the audit log; the actorid, actortype and
@@ -89,9 +90,12 @@ func (r *Registry) RunLocked(ctx context.Context, fn func(ctx context.Context) e
 	return locked, err
 }
 
+// HasPendingEvents ignores the messages the relay put in quarantine: they would hold the heartbeat back for good,
+// and the digest comes from published_version, which already leaves them out.
 func (r *Registry) HasPendingEvents(ctx context.Context) (bool, error) {
 	var pending bool
-	err := r.db.ReadQuerier(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox WHERE published_at IS NULL AND topic = $1)`, r.topic).Scan(&pending)
+	err := r.db.ReadQuerier(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox WHERE published_at IS NULL AND topic = $1 AND attempts < $2)`,
+		r.topic, r.maxAttempts).Scan(&pending)
 	if err != nil {
 		return false, fmt.Errorf("postgres: read pending events: %w", err)
 	}
@@ -138,8 +142,16 @@ type registryBatch struct {
 	topic string
 }
 
-func (b registryBatch) FetchPending(ctx context.Context, limit int) ([]outbox.Message, error) {
-	return outbox.FetchPending(ctx, b.tx, limit)
+func (b registryBatch) FetchPending(ctx context.Context, limit, maxAttempts int) ([]outbox.Message, error) {
+	return outbox.FetchRetryable(ctx, b.tx, limit, maxAttempts)
+}
+
+func (b registryBatch) DeletePublishedBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	return outbox.DeletePublishedBefore(ctx, b.tx, cutoff, limit)
+}
+
+func (b registryBatch) CountBacklog(ctx context.Context, maxAttempts int) (outbox.Backlog, error) {
+	return outbox.CountBacklog(ctx, b.tx, maxAttempts)
 }
 
 // MarkPublished also moves published_version, in the same transaction: the checkpoint digest is built from it, so it
