@@ -5,9 +5,15 @@ Binário do Kanri, o plano de controle da Kumi: tenants e o ciclo de vida deles,
 | Deployment | `RUN_MODE` | O que roda |
 |---|---|---|
 | `platform-kanri-api` | `api` | as rotas `/kanri/v1/...` |
-| `platform-kanri-worker` | `worker` | relay do outbox para `kanri.tenant.v1`, batimento a cada 30 s, remoção 90 dias após o encerramento, conferência do tópico a cada 10 min e reconciliação com o Kagi |
+| `platform-kanri-worker` | `worker` | relay do outbox para `kanri.tenant.v1` e `kanri.audit.v1`, batimento a cada 30 s, remoção 90 dias após o encerramento, conferência do tópico a cada 10 min e reconciliação com o Kagi |
 
-`RUN_MODE=all` roda os dois no mesmo processo. O `worker` cria o tópico (compactado, 1 partição) e não sobe se ele existir com outra configuração.
+`RUN_MODE=all` roda os dois no mesmo processo. O `worker` cria o tópico do registro (compactado, 1 partição) e não sobe se ele existir com outra configuração; cria também `kanri.audit.v1` (3 partições, 7 dias) se ele não existir.
+
+## Auditoria
+
+Toda mudança grava, na mesma transação, um fato `kanri.audit.recorded.v1` no outbox (ADR 23), que o Kiroku lê de `kanri.audit.v1`. O fato vai para a trilha do tenant alvo; o que não tem tenant alvo (planos) vai para a do tenant de plataforma. Quando um operador da Kumi age sobre um tenant de cliente, o fato leva o bloco `operator` (`sub`, nome do claim `name`, papel `kumi_operator`, motivo, MFA e, no encerramento, quem aprovou), nunca e-mail nem telefone. O ator vai nos headers `ce_actorid` e `ce_actortype`; os laços do `worker` agem como `system` `kanri`. Não há mais tabela `audit_log`.
+
+Todo tenant com algum produto recebe `nagare` e `kiroku` incluídos.
 
 `make build`, `make test`, `make test-integration`, `make lint`, `make migrate-lint`, `make openapi`, `make run`.
 
@@ -47,6 +53,7 @@ O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, vers
 | `KAGI_URL`, `KAGI_TOKEN_URL`, `KAGI_CLIENT_ID`, `KAGI_CLIENT_SECRET`, `KAGI_AUDIENCE`, `KAGI_TIMEOUT` | vazio, `kagi`, `5s` | cliente do Kagi; o segredo só por variável de ambiente |
 | `AUTH_*` | | verificação do token (`kumi-auth`) |
 | `API_DOCS_MODE` | `public` | `public`, `protected` ou `off` |
+| `AUDIT_ACCESS_READS`, `AUDIT_SETTINGS_TOPIC`, `AUDIT_DEFAULT_READS` | `off`, `kiroku.settings.v1`, `sensitive` | registro de acesso para o Kiroku (`kumi-auth/accessaudit`); com `kiroku` lê a política de `KAFKA_BROKERS` |
 
 Métricas do `worker`: `kanri_identity_pending` e `kanri_identity_oldest_pending_seconds`.
 

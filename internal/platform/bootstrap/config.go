@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kumi-blocks/libs/kumi-auth/go/accessaudit"
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-store/go/postgres"
@@ -18,6 +19,7 @@ type Config struct {
 	Database         postgres.Config
 	Auth             auth.Config
 	Kagi             kagi.Config
+	AccessAudit      accessaudit.Config
 	PlatformTenantID string        `env:"KANRI_PLATFORM_TENANT_ID,notEmpty"`
 	KafkaBrokers     []string      `env:"KAFKA_BROKERS"`
 	Topic            string        `env:"KANRI_TOPIC" envDefault:"kanri.tenant.v1"`

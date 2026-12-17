@@ -47,7 +47,7 @@ func TestTenantLifecycle(t *testing.T) {
 
 	want := []string{"tenant.created", "tenant.activated", "tenant.suspended", "tenant.reactivated", "tenant.close_requested", "tenant.closed", "tenant.removed"}
 	if actions := h.listAuditActions(id); !slices.Equal(actions, want) {
-		t.Fatalf("audit_log actions = %v, want %v", actions, want)
+		t.Fatalf("audit fact actions = %v, want %v", actions, want)
 	}
 	h.checkDeclaredCodes()
 }
@@ -56,8 +56,10 @@ func checkProvisioning(t *testing.T, h *harness, reg *registry.Registry, id ids.
 	t.Helper()
 	h.publish()
 	rec := h.waitForStatus(reg, id, "provisioning")
-	if _, ok := rec.Products["nagare"]; !ok {
-		t.Fatalf("products = %v, want nagare included", rec.Products)
+	for _, included := range []string{"nagare", "kiroku"} {
+		if _, ok := rec.Products[included]; !ok {
+			t.Fatalf("products = %v, want %s included", rec.Products, included)
+		}
 	}
 	kura := rec.Products["kura"]
 	if kura.Rate == nil || kura.Rate.RPS != 50 || kura.ResourceLimits["ledgers"] != 5 {
@@ -73,8 +75,8 @@ func checkActivation(t *testing.T, h *harness, reg *registry.Registry, id ids.UU
 	h.reconcile()
 	h.reconcile()
 	applied, ok := h.kagi.readApplied(id.String())
-	if !ok || applied.Status != "active" || len(applied.Products) != 2 {
-		t.Fatalf("kagi state = %+v %v, want active with kura and nagare", applied, ok)
+	if !ok || applied.Status != "active" || len(applied.Products) != 3 {
+		t.Fatalf("kagi state = %+v %v, want active with kura, nagare and kiroku", applied, ok)
 	}
 	calls := h.kagi.listCalls(id.String())
 	if len(calls) != 2 || calls[0].State.Status != "provisioning" || calls[1].State.Version <= calls[0].State.Version || calls[0].IdempotencyKey == "" {
@@ -215,8 +217,11 @@ func TestIdempotencyKeyReplaysAndRefusesAnotherBody(t *testing.T) {
 	if n := h.countRows(`SELECT count(*) FROM tenants`); n != 1 {
 		t.Fatalf("tenants = %d, want 1", n)
 	}
-	if n := h.countRows(`SELECT count(*) FROM outbox`); n != 1 {
-		t.Fatalf("outbox = %d, want 1", n)
+	if n := h.countRows(`SELECT count(*) FROM outbox WHERE aggregate_type = 'tenant'`); n != 1 {
+		t.Fatalf("tenant events = %d, want 1", n)
+	}
+	if n := h.countRows(`SELECT count(*) FROM outbox WHERE topic = 'kanri.audit.v1' AND convert_from(payload, 'UTF8')::jsonb->>'action' = 'tenant.created'`); n != 1 {
+		t.Fatalf("tenant.created facts = %d, want 1", n)
 	}
 	body["name"] = "Twice"
 	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", key, body), 422, "KUMI-0008")

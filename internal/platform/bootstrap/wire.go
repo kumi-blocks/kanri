@@ -2,10 +2,12 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/kumi-blocks/libs/kumi-auth/go/accessaudit"
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
@@ -17,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/kumi-blocks/kanri/internal/platform/audit"
 	"github.com/kumi-blocks/kanri/internal/platform/httpkit"
 	"github.com/kumi-blocks/kanri/internal/platform/pgtx"
 	"github.com/kumi-blocks/kanri/internal/tenants/adapters/kafka"
@@ -49,7 +52,7 @@ func Run(ctx context.Context, version string) error {
 	}
 	defer pool.Close()
 	a.AddReadinessCheck("postgres", postgres.NewReadinessCheck(pool))
-	modules := NewModules(pgtx.New(pool), cfg.Topic, clock.System(), a.Logger())
+	modules := NewModules(pgtx.New(pool), cfg.Topic, platform, clock.System(), a.Logger())
 	if a.RunMode().RunsAPI() {
 		if err = addAPI(a, cfg, modules, platform); err != nil {
 			return err
@@ -73,15 +76,33 @@ func addAPI(a *app.App, cfg Config, m *Modules, platform ids.UUID) error {
 	if err != nil {
 		return err
 	}
+	recorder, err := addAccessAudit(a, cfg)
+	if err != nil {
+		return err
+	}
 	router, err := httpkit.NewRouter(httpkit.RouterConfig{
 		Verifier: verifier, Resolver: tenantspg.NewResolver(m.Tenants, platform), Logger: a.Logger(),
-		DocsMode: cfg.DocsMode, Catalog: ListCatalog(), Modules: BuildRoutes(m, platform),
+		DocsMode: cfg.DocsMode, Catalog: ListCatalog(), Modules: BuildRoutes(m, platform), AccessRecorder: recorder,
 	})
 	if err != nil {
 		return err
 	}
 	a.AddHTTPAPI("http-api", router)
 	return nil
+}
+
+// addAccessAudit builds the recorder of the accesses to /kanri; with AUDIT_ACCESS_READS=kiroku the tenant read
+// policy comes from Kiroku's settings topic, and the API is ready only once it has read them.
+func addAccessAudit(a *app.App, cfg Config) (*accessaudit.Recorder, error) {
+	source, watcher, err := accessaudit.NewSource(cfg.AccessAudit, cfg.KafkaBrokers, a.Logger())
+	if err != nil {
+		return nil, err
+	}
+	if watcher != nil {
+		a.AddAPI(watcher)
+		a.AddReadinessCheck("access-audit-settings", watcher.Ready)
+	}
+	return accessaudit.NewRecorder(accessaudit.RecorderConfig{Product: audit.Product, Source: source, Logger: a.Logger()})
 }
 
 // Worker is every loop of the worker mode, built once the topic is known to be right.
@@ -120,7 +141,7 @@ func addWorker(ctx context.Context, a *app.App, cfg Config, m *Modules, platform
 	}
 	topic := kafka.NewTopic(kafka.Config{Brokers: cfg.KafkaBrokers, Topic: cfg.Topic, Source: eventSource,
 		Replication: cfg.TopicReplication, PlatformTenantID: platform}, producer)
-	if err = topic.EnsureTopic(ctx); err != nil {
+	if err = errors.Join(topic.EnsureTopic(ctx), topic.EnsureAuditTopic(ctx)); err != nil {
 		producer.Close()
 		return nil, err
 	}

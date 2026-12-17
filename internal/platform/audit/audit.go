@@ -1,18 +1,24 @@
-// Package audit records who changed what in Kanri, in the transaction of the change.
+// Package audit records who changed what in Kanri as a kanri.audit.recorded.v1 fact, written in the outbox in the
+// transaction of the change and read by Kiroku (ADR 23).
 package audit
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-events/go/auditfact"
+	"github.com/kumi-blocks/libs/kumi-events/go/cloudevent"
+	"github.com/kumi-blocks/libs/kumi-store/go/outbox"
+	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
 
 	"github.com/kumi-blocks/kanri/internal/platform/pgtx"
 )
 
 const (
+	Product = "kanri"
+
 	ActorTypeUser   = "user"
 	ActorTypeApp    = "app"
 	ActorTypeSystem = "system"
@@ -23,6 +29,7 @@ type Actor struct {
 	Subject  string
 	ClientID string
 	TenantID ids.UUID
+	Name     string
 	MFA      bool
 }
 
@@ -46,43 +53,70 @@ func (a Actor) ReadID() string {
 	return a.ClientID
 }
 
+// BuildEventActor is the actor of the ce_actorid and ce_actortype headers; the workers act as the kanri job.
+func (a Actor) BuildEventActor() cloudevent.Actor {
+	switch a.ReadType() {
+	case ActorTypeSystem:
+		return cloudevent.Actor{ID: Product, Type: cloudevent.ActorSystem}
+	case ActorTypeApp:
+		return cloudevent.Actor{ID: a.ReadID(), Type: cloudevent.ActorApp}
+	default:
+		return cloudevent.Actor{ID: a.ReadID(), Type: cloudevent.ActorUser}
+	}
+}
+
+// Entry is one change. TenantID is the trail it goes to: the target tenant, or the platform tenant when it has none.
 type Entry struct {
 	Actor      Actor
+	TenantID   ids.UUID
 	Action     string
 	TargetType string
 	TargetID   string
 	Reason     string
+	ApprovedBy string
 	Version    int64
 	Details    map[string]any
 	At         time.Time
 }
 
-const insertEntry = `INSERT INTO audit_log (id, occurred_at, actor_subject, actor_client_id, actor_tenant_id, action, target_type,
-    target_id, reason, version, details)
-VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, 0), $11)`
+// Log writes the facts; Platform is the tenant of the Kumi operators and the trail of what has no target tenant.
+type Log struct {
+	Platform ids.UUID
+}
 
-type Log struct{}
-
-func (Log) Record(ctx context.Context, e Entry) error {
+func (l Log) Record(ctx context.Context, e Entry) error {
 	tx, err := pgtx.ReadTx(ctx)
 	if err != nil {
 		return err
 	}
-	details := e.Details
-	if details == nil {
-		details = map[string]any{}
+	trail := e.TenantID
+	if trail.IsNil() {
+		trail = l.Platform
 	}
-	raw, err := json.Marshal(details)
+	headers, err := cloudevent.BuildHeaders(ctx, e.Actor.BuildEventActor())
 	if err != nil {
-		return fmt.Errorf("audit: encode details: %w", err)
+		return fmt.Errorf("audit: build headers of %s: %w", e.Action, err)
 	}
-	var tenantID *ids.UUID
-	if !e.Actor.TenantID.IsNil() {
-		tenantID = &e.Actor.TenantID
+	fact := auditfact.Fact{
+		ID: ids.NewV7(), Action: e.Action, TargetType: e.TargetType, TargetID: e.TargetID, Result: auditfact.ResultSuccess,
+		Reason: e.Reason, Version: e.Version, Details: e.Details, Operator: l.buildOperator(e, trail), OccurredAt: e.At,
 	}
-	if _, err := tx.Exec(ctx, insertEntry, ids.NewV7(), e.At, e.Actor.ReadID(), e.Actor.ClientID, tenantID, e.Action, e.TargetType,
-		e.TargetID, e.Reason, e.Version, raw); err != nil {
+	msg, err := auditfact.BuildMessage(Product, trail, fact, headers)
+	if err != nil {
+		return fmt.Errorf("audit: build %s: %w", e.Action, err)
+	}
+	if err = outbox.Write(tenancy.WithTenant(ctx, tenancy.Tenant{ID: trail}), tx, msg); err != nil {
 		return fmt.Errorf("audit: record %s: %w", e.Action, err)
 	}
 	return nil
+}
+
+// buildOperator fills the operator block when a Kumi operator, with a token of the platform tenant, acts on a
+// customer tenant: name and role are shown in that tenant's trail, never email or phone.
+func (l Log) buildOperator(e Entry, trail ids.UUID) *auditfact.Operator {
+	if e.Actor.ReadType() == ActorTypeSystem || e.Actor.TenantID != l.Platform || trail == l.Platform {
+		return nil
+	}
+	return &auditfact.Operator{ID: e.Actor.ReadID(), Name: e.Actor.Name, Role: auditfact.RoleKumiOperator, Reason: e.Reason,
+		MFA: e.Actor.MFA, ApprovedBy: e.ApprovedBy}
 }

@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-events/go/auditfact"
 	"github.com/kumi-blocks/libs/kumi-events/go/cloudevent"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"github.com/kumi-blocks/kanri/internal/platform/audit"
 	"github.com/kumi-blocks/kanri/internal/tenants/domain"
 )
 
@@ -62,6 +64,24 @@ func (t *Topic) EnsureTopic(ctx context.Context) error {
 		return fmt.Errorf("kafka: create %s: %w", t.cfg.Topic, err)
 	}
 	return registry.CheckTopic(ctx, t.admin, t.cfg.Topic)
+}
+
+// EnsureAuditTopic creates kanri.audit.v1, where the relay publishes the audit facts Kiroku reads (ADR 23), or
+// leaves the one that exists.
+func (t *Topic) EnsureAuditTopic(ctx context.Context) error {
+	topic := auditfact.BuildTopicConfig(audit.Product)
+	configs := map[string]*string{
+		"cleanup.policy": new(topic.CleanupPolicy),
+		"retention.ms":   new(strconv.FormatInt(topic.Retention.Milliseconds(), 10)),
+	}
+	resp, err := t.admin.CreateTopic(ctx, int32(topic.Partitions), t.cfg.Replication, configs, topic.Name)
+	if err == nil {
+		err = resp.Err
+	}
+	if err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
+		return fmt.Errorf("kafka: create %s: %w", topic.Name, err)
+	}
+	return nil
 }
 
 func (t *Topic) PublishCheckpoint(ctx context.Context, c registry.Checkpoint) error {

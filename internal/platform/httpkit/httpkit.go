@@ -89,12 +89,13 @@ func NewOperation(op huma.Operation, scope, surface string) huma.Operation {
 }
 
 type RouterConfig struct {
-	Verifier *auth.Verifier
-	Resolver tenancy.Resolver
-	Logger   *slog.Logger
-	DocsMode string
-	Catalog  []errs.Definition
-	Modules  []Register
+	Verifier       *auth.Verifier
+	Resolver       tenancy.Resolver
+	Logger         *slog.Logger
+	DocsMode       string
+	Catalog        []errs.Definition
+	Modules        []Register
+	AccessRecorder auth.AccessRecorder
 }
 
 // authMux puts kumi-auth in front of every route huma registers, with r.Pattern as the route policy key.
@@ -107,7 +108,8 @@ func (m authMux) HandleFunc(pattern string, handler func(http.ResponseWriter, *h
 	m.Handle(pattern, m.authenticate(http.HandlerFunc(handler)))
 }
 
-// NewRouter builds the route policy from the generated document and serves the document under /kanri/v1/docs.
+// NewRouter builds the route policy from the generated document and serves the document under /kanri/v1/docs. With an
+// AccessRecorder, kumi-auth hands it every authenticated request (ADR 23 section 4).
 func NewRouter(cfg RouterConfig) (http.Handler, error) {
 	spec, err := ExportSpec(cfg.Catalog, cfg.Modules...)
 	if err != nil {
@@ -117,8 +119,12 @@ func NewRouter(cfg RouterConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	var opts []auth.MiddlewareOption
+	if cfg.AccessRecorder != nil {
+		opts = append(opts, auth.WithAccessAudit(cfg.AccessRecorder))
+	}
 	mux := http.NewServeMux()
-	NewAPI(authMux{ServeMux: mux, authenticate: auth.NewMiddleware(cfg.Verifier, policy, cfg.Resolver, cfg.Logger)}, cfg.Catalog, cfg.Modules...)
+	NewAPI(authMux{ServeMux: mux, authenticate: auth.NewMiddleware(cfg.Verifier, policy, cfg.Resolver, cfg.Logger, opts...)}, cfg.Catalog, cfg.Modules...)
 	if cfg.DocsMode == DocsOff {
 		return mux, nil
 	}
@@ -160,7 +166,7 @@ func readActor(ctx context.Context) (audit.Actor, error) {
 	if !ok {
 		return audit.Actor{}, errs.New(errs.Unauthenticated, "")
 	}
-	return audit.Actor{Subject: claims.Subject, ClientID: claims.ClientID, TenantID: claims.TenantID, MFA: claims.HasMFA()}, nil
+	return audit.Actor{Subject: claims.Subject, ClientID: claims.ClientID, TenantID: claims.TenantID, Name: claims.Name, MFA: claims.HasMFA()}, nil
 }
 
 // RequireOperator answers the actor of a token of the platform tenant, or KANRI-0001.

@@ -34,7 +34,7 @@ func TestNewTenantStartsProvisioningWithTheIncludedProduct(t *testing.T) {
 	if tenant.Status != tenancy.StatusProvisioning || tenant.Version != 1 || tenant.Name != "Acme" {
 		t.Fatalf("tenant = %+v", tenant)
 	}
-	if got := commercial.ListProductNames(tenant.Products); len(got) != 2 || got[0] != "kura" || got[1] != "nagare" {
+	if got := commercial.ListProductNames(tenant.Products); len(got) != 3 || got[0] != "kiroku" || got[1] != "kura" || got[2] != "nagare" {
 		t.Fatalf("products = %v", got)
 	}
 	if tenant.Identity.DesiredVersion != 1 || tenant.Identity.PendingSince == nil {
