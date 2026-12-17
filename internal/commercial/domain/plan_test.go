@@ -43,13 +43,28 @@ func TestResolveEntitlementsAppliesOverridesFieldByField(t *testing.T) {
 	if version.Products["kura"].ResourceLimits["ledgers"] != 5 {
 		t.Fatal("the plan version changed")
 	}
-	if _, ok := got[IncludedProduct]; !ok {
-		t.Fatal("nagare is not included")
+	for _, name := range IncludedProducts {
+		if _, ok := got[name]; !ok {
+			t.Fatalf("%s is not included", name)
+		}
 	}
 	if err := ValidateOverrides(Overrides{"mado": {}}, version); !errs.HasCode(err, errs.InvalidField) {
 		t.Fatalf("override of a product outside the plan = %v", err)
 	}
 	if len(ResolveEntitlements(PlanVersion{}, nil)) != 0 {
 		t.Fatal("an empty plan gives products")
+	}
+}
+
+func TestResolveEntitlementsAddsNagareAndKirokuToAnyProduct(t *testing.T) {
+	version := PlanVersion{PlanID: "kiroku-only", Version: 1, Products: map[string]ProductTerms{
+		"kiroku": {ResourceLimits: map[string]int64{"exports": 3}},
+	}}
+	got := ResolveEntitlements(version, nil)
+	if names := ListProductNames(got); len(names) != 2 || names[0] != "kiroku" || names[1] != "nagare" {
+		t.Fatalf("products = %v, want kiroku and nagare", names)
+	}
+	if got["kiroku"].ResourceLimits["exports"] != 3 {
+		t.Fatalf("kiroku = %+v, the contracted terms were replaced by the included ones", got["kiroku"])
 	}
 }

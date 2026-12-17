@@ -11,14 +11,15 @@ import (
 )
 
 const (
-	QuotaSoft = "soft"
-	QuotaHard = "hard"
-	// IncludedProduct comes with any contracted product (ADR 09 section 4.2, ADR-0027 C1).
-	IncludedProduct = "nagare"
-	PeriodMonth     = "month"
+	QuotaSoft   = "soft"
+	QuotaHard   = "hard"
+	PeriodMonth = "month"
 )
 
 var (
+	// IncludedProducts come with any contracted product: nagare (ADR 09 section 4.2, ADR-0027 C1) and kiroku (ADR 23).
+	IncludedProducts = []string{"nagare", "kiroku"}
+
 	planIDPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	productPattern = regexp.MustCompile(`^[a-z][a-z0-9]{1,30}$`)
 	limitPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
@@ -128,9 +129,9 @@ func ValidateOverrides(overrides Overrides, version PlanVersion) error {
 }
 
 // ResolveEntitlements is the contract as the products see it: the plan version with the overrides applied, plus the
-// included product when anything is contracted. Meters stay with Kanri.
+// included products when anything is contracted. Meters stay with Kanri.
 func ResolveEntitlements(version PlanVersion, overrides Overrides) map[string]tenancy.Entitlement {
-	out := make(map[string]tenancy.Entitlement, len(version.Products)+1)
+	out := make(map[string]tenancy.Entitlement, len(version.Products)+len(IncludedProducts))
 	for name, terms := range version.Products {
 		e := tenancy.Entitlement{Rate: terms.Rate, ResourceLimits: maps.Clone(terms.ResourceLimits)}
 		if o, ok := overrides[name]; ok {
@@ -147,8 +148,13 @@ func ResolveEntitlements(version PlanVersion, overrides Overrides) map[string]te
 		}
 		out[name] = e
 	}
-	if _, ok := out[IncludedProduct]; !ok && len(out) > 0 {
-		out[IncludedProduct] = tenancy.Entitlement{ResourceLimits: map[string]int64{}}
+	if len(out) == 0 {
+		return out
+	}
+	for _, name := range IncludedProducts {
+		if _, ok := out[name]; !ok {
+			out[name] = tenancy.Entitlement{ResourceLimits: map[string]int64{}}
+		}
 	}
 	return out
 }

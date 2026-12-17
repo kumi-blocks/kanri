@@ -56,8 +56,10 @@ func checkProvisioning(t *testing.T, h *harness, reg *registry.Registry, id ids.
 	t.Helper()
 	h.publish()
 	rec := h.waitForStatus(reg, id, "provisioning")
-	if _, ok := rec.Products["nagare"]; !ok {
-		t.Fatalf("products = %v, want nagare included", rec.Products)
+	for _, included := range []string{"nagare", "kiroku"} {
+		if _, ok := rec.Products[included]; !ok {
+			t.Fatalf("products = %v, want %s included", rec.Products, included)
+		}
 	}
 	kura := rec.Products["kura"]
 	if kura.Rate == nil || kura.Rate.RPS != 50 || kura.ResourceLimits["ledgers"] != 5 {
@@ -73,8 +75,8 @@ func checkActivation(t *testing.T, h *harness, reg *registry.Registry, id ids.UU
 	h.reconcile()
 	h.reconcile()
 	applied, ok := h.kagi.readApplied(id.String())
-	if !ok || applied.Status != "active" || len(applied.Products) != 2 {
-		t.Fatalf("kagi state = %+v %v, want active with kura and nagare", applied, ok)
+	if !ok || applied.Status != "active" || len(applied.Products) != 3 {
+		t.Fatalf("kagi state = %+v %v, want active with kura, nagare and kiroku", applied, ok)
 	}
 	calls := h.kagi.listCalls(id.String())
 	if len(calls) != 2 || calls[0].State.Status != "provisioning" || calls[1].State.Version <= calls[0].State.Version || calls[0].IdempotencyKey == "" {
