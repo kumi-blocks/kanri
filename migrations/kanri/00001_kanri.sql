@@ -2,6 +2,9 @@
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
+-- reason: plan versions, tenant counters and outbox attempts are small counters that never reach the int limit
+-- squawk-ignore-file prefer-bigint-over-int
+
 CREATE TABLE plans (
     id             text        PRIMARY KEY,
     name           text        NOT NULL,

@@ -53,6 +53,6 @@ func (uc *ApproveClose) Execute(ctx context.Context, in ApproveCloseInput) (doma
 			return t, err
 		}
 		return t, uc.deps.saveChange(ctx, t, in.Actor, change{event: domain.EventClosed, action: "tenant.closed", reason: req.Reason,
-			details: map[string]any{"requested_by": req.RequestedBy, "purge_after": t.PurgeAfter}})
+			approvedBy: in.Actor.ReadID(), details: map[string]any{"requested_by": req.RequestedBy, "purge_after": t.PurgeAfter}})
 	})
 }

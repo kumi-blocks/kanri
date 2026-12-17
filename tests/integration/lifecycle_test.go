@@ -47,7 +47,7 @@ func TestTenantLifecycle(t *testing.T) {
 
 	want := []string{"tenant.created", "tenant.activated", "tenant.suspended", "tenant.reactivated", "tenant.close_requested", "tenant.closed", "tenant.removed"}
 	if actions := h.listAuditActions(id); !slices.Equal(actions, want) {
-		t.Fatalf("audit_log actions = %v, want %v", actions, want)
+		t.Fatalf("audit fact actions = %v, want %v", actions, want)
 	}
 	h.checkDeclaredCodes()
 }
@@ -217,8 +217,11 @@ func TestIdempotencyKeyReplaysAndRefusesAnotherBody(t *testing.T) {
 	if n := h.countRows(`SELECT count(*) FROM tenants`); n != 1 {
 		t.Fatalf("tenants = %d, want 1", n)
 	}
-	if n := h.countRows(`SELECT count(*) FROM outbox`); n != 1 {
-		t.Fatalf("outbox = %d, want 1", n)
+	if n := h.countRows(`SELECT count(*) FROM outbox WHERE aggregate_type = 'tenant'`); n != 1 {
+		t.Fatalf("tenant events = %d, want 1", n)
+	}
+	if n := h.countRows(`SELECT count(*) FROM outbox WHERE topic = 'kanri.audit.v1' AND convert_from(payload, 'UTF8')::jsonb->>'action' = 'tenant.created'`); n != 1 {
+		t.Fatalf("tenant.created facts = %d, want 1", n)
 	}
 	body["name"] = "Twice"
 	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", key, body), 422, "KUMI-0008")

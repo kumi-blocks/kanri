@@ -83,7 +83,7 @@ func (uc *PublishRegistry) removeDue(ctx context.Context, now time.Time) error {
 		if err = uc.deps.Publication.MarkRemoved(ctx, id, now); err != nil {
 			return err
 		}
-		if err = uc.deps.Audit.Record(ctx, audit.Entry{Actor: audit.System, Action: "tenant.removed", TargetType: "tenant", TargetID: id.String(), At: now}); err != nil {
+		if err = uc.deps.Audit.Record(ctx, audit.Entry{Actor: audit.System, TenantID: id, Action: "tenant.removed", TargetType: "tenant", TargetID: id.String(), At: now}); err != nil {
 			return err
 		}
 		uc.deps.Logger.InfoContext(ctx, "tenant removed from the registry", "tenant_id", id.String())

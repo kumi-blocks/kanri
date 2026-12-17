@@ -33,7 +33,8 @@ func ListCatalog() []errs.Definition {
 	}
 }
 
-// Modules is every piece of Kanri over one database: the stores, the outbox of the registry and the use cases.
+// Modules is every piece of Kanri over one database: the stores, the outbox of the registry and of the audit facts,
+// and the use cases.
 type Modules struct {
 	DB        *pgtx.DB
 	Tenants   *tenantspg.Store
@@ -44,12 +45,12 @@ type Modules struct {
 	Logger    *slog.Logger
 }
 
-func NewModules(db *pgtx.DB, topic string, c clock.Clock, logger *slog.Logger) *Modules {
+func NewModules(db *pgtx.DB, topic string, platform ids.UUID, c clock.Clock, logger *slog.Logger) *Modules {
 	tenants := tenantspg.NewStore(db)
 	registry := tenantspg.NewRegistry(db, topic)
 	return &Modules{
 		DB: db, Tenants: tenants, Plans: commercialpg.NewStore(db), Registry: registry, Clock: c, Logger: logger,
-		Lifecycle: tenantscmd.LifecycleDeps{Tenants: tenants, Outbox: registry, Idempotency: idempotency.NewStore(db), Audit: audit.Log{}, Clock: c},
+		Lifecycle: tenantscmd.LifecycleDeps{Tenants: tenants, Outbox: registry, Idempotency: idempotency.NewStore(db), Audit: audit.Log{Platform: platform}, Clock: c},
 	}
 }
 

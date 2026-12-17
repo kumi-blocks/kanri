@@ -4,7 +4,11 @@ package integration
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,12 +16,16 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
@@ -87,11 +95,16 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{t: t, ctx: ctx, clock: clock.NewFake(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)), pool: pool,
 		name: fmt.Sprintf("kanri.tenant.v1.%s", strings.ReplaceAll(name, "_", "-")), kagi: startFakeKagi(t)}
 	logger := slog.New(slog.DiscardHandler)
-	h.modules = bootstrap.NewModules(pgtx.New(pool), h.name, h.clock, logger)
+	h.modules = bootstrap.NewModules(pgtx.New(pool), h.name, platformTenant, h.clock, logger)
 
 	h.recorder = apierr.NewRecorder()
+	verifier, err := auth.NewVerifier(auth.NewStaticKeySet(authtest.Default().ToJWK(), operatorKey().jwk), authtest.IssuerURL,
+		authtest.Audience, 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
 	router, err := httpkit.NewRouter(httpkit.RouterConfig{
-		Verifier: authtest.NewVerifier(), Resolver: tenantspg.NewResolver(h.modules.Tenants, platformTenant), Logger: logger, DocsMode: httpkit.DocsOff,
+		Verifier: verifier, Resolver: tenantspg.NewResolver(h.modules.Tenants, platformTenant), Logger: logger, DocsMode: httpkit.DocsOff,
 		Catalog: bootstrap.ListCatalog(), Modules: bootstrap.BuildRoutes(h.modules, platformTenant),
 	})
 	if err != nil {
@@ -104,7 +117,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(h.producer.Close)
 	h.topic = kafka.NewTopic(kafka.Config{Brokers: broker.Seeds, Topic: h.name, Source: "/kanri", Replication: 1, PlatformTenantID: platformTenant}, h.producer)
-	if err = h.topic.EnsureTopic(ctx); err != nil {
+	if err = errors.Join(h.topic.EnsureTopic(ctx), h.topic.EnsureAuditTopic(ctx)); err != nil {
 		t.Fatal(err)
 	}
 	identity, err := kagi.NewClient(ctx, kagi.Config{URL: h.kagi.server.URL, TokenURL: h.kagi.server.URL + "/oauth/token",
@@ -120,21 +133,51 @@ func newHarness(t *testing.T) *harness {
 
 type operator struct {
 	subject string
+	name    string
 	mfa     bool
 }
 
 var (
-	ana   = operator{subject: "op-ana", mfa: true}
-	bruno = operator{subject: "op-bruno", mfa: true}
-	carla = operator{subject: "op-carla"}
+	ana   = operator{subject: "op-ana", name: "Ana Operator", mfa: true}
+	bruno = operator{subject: "op-bruno", name: "Bruno Operator", mfa: true}
+	carla = operator{subject: "op-carla", name: "Carla Operator"}
 )
 
-func (o operator) token() string {
-	tok := authtest.Token{TenantID: platformTenant, Subject: o.subject, Scopes: allScopes, AuthMethods: []string{"pwd"}}
-	if o.mfa {
-		tok.AuthMethods = []string{"pwd", "mfa"}
+type signingKey struct {
+	private *ecdsa.PrivateKey
+	jwk     jose.JSONWebKey
+}
+
+// operatorKey signs the operator tokens, which carry the name claim that authtest.Token does not have.
+var operatorKey = sync.OnceValue(func() signingKey {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
 	}
-	return authtest.Default().SignToken(tok)
+	return signingKey{private: key, jwk: jose.JSONWebKey{Key: &key.PublicKey, KeyID: "kanri-operators", Algorithm: string(jose.ES256), Use: "sig"}}
+})
+
+func (o operator) token() string {
+	amr := []string{"pwd"}
+	if o.mfa {
+		amr = append(amr, "mfa")
+	}
+	now := time.Now()
+	claims := map[string]any{
+		"iss": authtest.IssuerURL, "aud": authtest.Audience, "sub": o.subject, "client_id": "console", "iat": now.Unix(),
+		"exp": now.Add(time.Hour).Unix(), "scope": strings.Join(allScopes, " "), "tid": platformTenant.String(), "amr": amr, "name": o.name,
+	}
+	key := operatorKey()
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: key.private, KeyID: key.jwk.KeyID}},
+		(&jose.SignerOptions{}).WithType(auth.AccessTokenType))
+	if err != nil {
+		panic(err)
+	}
+	raw, err := jwt.Signed(signer).Claims(claims).Serialize()
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }
 
 func customerToken(id ids.UUID, scopes ...string) string {
@@ -275,9 +318,11 @@ func (h *harness) countRows(query string) int {
 	return n
 }
 
+// listAuditActions reads the actions of the audit facts in the tenant's trail, in the order they were recorded.
 func (h *harness) listAuditActions(id ids.UUID) []string {
 	h.t.Helper()
-	rows, err := h.pool.Query(h.ctx, `SELECT action FROM audit_log WHERE target_id = $1 ORDER BY occurred_at, id`, id.String())
+	rows, err := h.pool.Query(h.ctx, `SELECT convert_from(payload, 'UTF8')::jsonb->>'action' FROM outbox
+WHERE topic = 'kanri.audit.v1' AND tenant_id = $1 ORDER BY created_at, id`, id)
 	if err != nil {
 		h.t.Fatal(err)
 	}

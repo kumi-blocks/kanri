@@ -11,8 +11,8 @@ import (
 	"github.com/kumi-blocks/kanri/internal/tenants/domain"
 )
 
-// LifecycleDeps is what every tenant change needs: the tenant, its event in the outbox and the audit line, all in
-// the transaction of the Idempotency-Key.
+// LifecycleDeps is what every tenant change needs: the tenant, its event in the outbox and the audit fact in the
+// tenant's trail, all in the transaction of the Idempotency-Key.
 type LifecycleDeps struct {
 	Tenants     domain.TenantRepository
 	Outbox      domain.RegistryOutbox
@@ -22,10 +22,11 @@ type LifecycleDeps struct {
 }
 
 type change struct {
-	event   string
-	action  string
-	reason  string
-	details map[string]any
+	event      string
+	action     string
+	reason     string
+	approvedBy string
+	details    map[string]any
 }
 
 func (d LifecycleDeps) saveChange(ctx context.Context, t domain.Tenant, actor audit.Actor, c change) error {
@@ -41,8 +42,8 @@ func (d LifecycleDeps) recordChange(ctx context.Context, t domain.Tenant, actor 
 			return err
 		}
 	}
-	return d.Audit.Record(ctx, audit.Entry{Actor: actor, Action: c.action, TargetType: "tenant", TargetID: t.ID.String(),
-		Reason: c.reason, Version: t.Version, Details: c.details, At: d.Clock.Now()})
+	return d.Audit.Record(ctx, audit.Entry{Actor: actor, TenantID: t.ID, Action: c.action, TargetType: "tenant", TargetID: t.ID.String(),
+		Reason: c.reason, ApprovedBy: c.approvedBy, Version: t.Version, Details: c.details, At: d.Clock.Now()})
 }
 
 // requireMFA keeps suspending and closing to people who proved a second factor (ADR 09, U5).

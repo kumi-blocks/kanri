@@ -22,6 +22,7 @@ replace github.com/kumi-blocks/libs/kumi-testkit/go => ./../libs/kumi-testkit/go
 
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
+	github.com/go-jose/go-jose/v4 v4.1.5
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/kumi-blocks/libs/kumi-auth/go v0.1.0
 	github.com/kumi-blocks/libs/kumi-core/go v0.1.0
@@ -58,7 +59,6 @@ require (
 	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/exaring/otelpgx v0.14.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
-	github.com/go-jose/go-jose/v4 v4.1.5 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect

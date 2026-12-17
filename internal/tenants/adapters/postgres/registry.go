@@ -22,7 +22,9 @@ const (
 )
 
 // Registry is the outbox of kanri.tenant.v1 and its publication state. Only one replica publishes at a time, under
-// an advisory lock, so the single partition gets one order (ADR 13 section 4).
+// an advisory lock, so the single partition gets one order (ADR 13 section 4). The relay also publishes the
+// kanri.audit.v1 facts of the same outbox, each to its row's topic; the pending check and published_version only look
+// at the registry topic, so an audit fact never holds the heartbeat nor moves a tenant's version.
 type Registry struct {
 	db          *pgtx.DB
 	topic       string
@@ -39,8 +41,8 @@ func NewRegistry(db *pgtx.DB, topic string) *Registry {
 	return &Registry{db: db, topic: topic, maxAttempts: relay.DefaultMaxAttempts}
 }
 
-// AppendTenantEvent writes the event in the outbox. The actor goes to the audit log; the actorid, actortype and
-// dataschema attributes wait for the kumi-events version of ADR 08 (KUM-118).
+// AppendTenantEvent writes the event in the outbox. The actor goes to the audit fact of the change; the actorid,
+// actortype and dataschema attributes wait for the kumi-events version of ADR 08 (KUM-118).
 func (r *Registry) AppendTenantEvent(ctx context.Context, t domain.Tenant, eventType string, _ domain.Actor) error {
 	tx, err := pgtx.ReadTx(ctx)
 	if err != nil {
