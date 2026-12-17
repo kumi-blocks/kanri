@@ -1,0 +1,254 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/kumi-blocks/libs/kumi-core/go/errs"
+	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
+	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
+)
+
+type anyTenant struct{}
+
+func (anyTenant) Resolve(_ context.Context, id ids.UUID) (tenancy.Tenant, error) {
+	return tenancy.Tenant{ID: id}, nil
+}
+
+func admit(t *testing.T, reg *registry.Registry, product string, id ids.UUID) string {
+	t.Helper()
+	gate, err := registry.NewGate(reg, product, anyTenant{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = gate.Resolve(t.Context(), id); err != nil {
+		kerr, ok := errs.As(err)
+		if !ok {
+			t.Fatal(err)
+		}
+		return string(kerr.Code())
+	}
+	return ""
+}
+
+// TestTenantLifecycle drives a tenant from creation to removal through the API, the worker and a product reading
+// kanri.tenant.v1: provisioning until Kagi applies, active, suspended, reactivated, closed by two operators and
+// removed from the registry 90 days later.
+func TestTenantLifecycle(t *testing.T) {
+	h := newHarness(t)
+	h.createStarterPlan()
+	id := h.createTenant("Acme")
+	reg := h.startFeed()
+
+	checkProvisioning(t, h, reg, id)
+	checkActivation(t, h, reg, id)
+	checkSuspension(t, h, reg, id)
+	checkClose(t, h, reg, id)
+	checkRemoval(t, h, reg, id)
+
+	want := []string{"tenant.created", "tenant.activated", "tenant.suspended", "tenant.reactivated", "tenant.close_requested", "tenant.closed", "tenant.removed"}
+	if actions := h.listAuditActions(id); !slices.Equal(actions, want) {
+		t.Fatalf("audit_log actions = %v, want %v", actions, want)
+	}
+	h.checkDeclaredCodes()
+}
+
+func checkProvisioning(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
+	t.Helper()
+	h.publish()
+	rec := h.waitForStatus(reg, id, "provisioning")
+	if _, ok := rec.Products["nagare"]; !ok {
+		t.Fatalf("products = %v, want nagare included", rec.Products)
+	}
+	kura := rec.Products["kura"]
+	if kura.Rate == nil || kura.Rate.RPS != 50 || kura.ResourceLimits["ledgers"] != 5 {
+		t.Fatalf("kura entitlement = %+v", kura)
+	}
+	if code := admit(t, reg, "kura", id); code != "KUMI-0013" {
+		t.Fatalf("provisioning tenant admitted: %q", code)
+	}
+}
+
+func checkActivation(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
+	t.Helper()
+	h.reconcile()
+	h.reconcile()
+	applied, ok := h.kagi.readApplied(id.String())
+	if !ok || applied.Status != "active" || len(applied.Products) != 2 {
+		t.Fatalf("kagi state = %+v %v, want active with kura and nagare", applied, ok)
+	}
+	calls := h.kagi.listCalls(id.String())
+	if len(calls) != 2 || calls[0].State.Status != "provisioning" || calls[1].State.Version <= calls[0].State.Version || calls[0].IdempotencyKey == "" {
+		t.Fatalf("kagi calls = %+v", calls)
+	}
+	h.publish()
+	h.waitForStatus(reg, id, "active")
+	if code := admit(t, reg, "kura", id); code != "" {
+		t.Fatalf("active tenant refused: %s", code)
+	}
+	if code := admit(t, reg, "mado", id); code != "KUMI-0003" {
+		t.Fatalf("product not contracted answered %q, want KUMI-0003", code)
+	}
+}
+
+func checkSuspension(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
+	t.Helper()
+	path := "/kanri/v1/tenants/" + id.String()
+	suspend := map[string]any{"reason": "payment", "note": "invoice 42"}
+	h.expect(h.send(carla.token(), "POST", path+"/suspend", newKey(), suspend), 403, "KANRI-0003")
+	h.expect(h.send(ana.token(), "POST", path+"/suspend", newKey(), map[string]any{"reason": "boredom"}), 400, "KUMI-0001")
+	h.expect(h.send(ana.token(), "POST", path+"/suspend", newKey(), suspend), 200, "")
+	h.expect(h.send(ana.token(), "POST", path+"/suspend", newKey(), suspend), 409, "KANRI-0002")
+	h.publish()
+	if rec := h.waitForStatus(reg, id, "suspended"); rec.StatusReason == nil || *rec.StatusReason != "payment" {
+		t.Fatalf("status_reason = %v", rec.StatusReason)
+	}
+	if code := admit(t, reg, "kura", id); code != "KUMI-0013" {
+		t.Fatalf("suspended tenant answered %q, want KUMI-0013", code)
+	}
+	h.reconcile()
+	if s, _ := h.kagi.readApplied(id.String()); s.Status != "suspended" {
+		t.Fatalf("kagi status = %s, want suspended", s.Status)
+	}
+
+	h.expect(h.send(ana.token(), "POST", path+"/reactivate", newKey(), map[string]any{}), 200, "")
+	h.publish()
+	h.waitForStatus(reg, id, "active")
+	if code := admit(t, reg, "kura", id); code != "" {
+		t.Fatalf("reactivated tenant refused: %s", code)
+	}
+}
+
+func checkClose(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
+	t.Helper()
+	path := "/kanri/v1/tenants/" + id.String()
+	closeBody := map[string]any{"reason": "contract ended"}
+	h.expect(h.send(carla.token(), "POST", path+"/close", newKey(), closeBody), 403, "KANRI-0003")
+	h.expect(h.send(ana.token(), "POST", path+"/close", newKey(), closeBody), 202, "")
+	h.expect(h.send(ana.token(), "POST", path+"/close", newKey(), closeBody), 409, "KUMI-0006")
+	h.expect(h.send(ana.token(), "POST", path+"/close/approve", newKey(), nil), 409, "KANRI-0004")
+	if got := h.getTenant(id)["status"]; got != "active" {
+		t.Fatalf("status after a refused approval = %v", got)
+	}
+	closed := h.expect(h.send(bruno.token(), "POST", path+"/close/approve", newKey(), nil), 200, "").body
+	if closed["status"] != "closed" || closed["purge_after"] == nil {
+		t.Fatalf("closed tenant = %v", closed)
+	}
+	h.publish()
+	h.waitForStatus(reg, id, "closed")
+	if code := admit(t, reg, "kura", id); code != "KUMI-0013" {
+		t.Fatalf("closed tenant answered %q, want KUMI-0013", code)
+	}
+	h.expect(h.send(ana.token(), "POST", path+"/reactivate", newKey(), map[string]any{}), 409, "KANRI-0002")
+}
+
+func checkRemoval(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
+	t.Helper()
+	h.clock.Advance(89 * 24 * time.Hour)
+	h.publish()
+	if _, ok := reg.Lookup(id); !ok {
+		t.Fatal("tenant removed before 90 days")
+	}
+	h.clock.Advance(24 * time.Hour)
+	h.publish()
+	h.eventually("tombstone applied", func() bool {
+		_, ok := reg.Lookup(id)
+		return !ok
+	})
+	h.expect(h.send(ana.token(), "GET", "/kanri/v1/tenants/"+id.String(), "", nil), 404, "KANRI-0005")
+}
+
+func TestCloseRequestExpiresAfter24Hours(t *testing.T) {
+	h := newHarness(t)
+	h.createStarterPlan()
+	id := h.createTenant("Expiring")
+	h.reconcile()
+	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants/"+id.String()+"/close", newKey(), map[string]any{"reason": "asked"}), 202, "")
+	h.clock.Advance(25 * time.Hour)
+	h.expect(h.send(bruno.token(), "POST", "/kanri/v1/tenants/"+id.String()+"/close/approve", newKey(), nil), 409, "KANRI-0004")
+	h.expect(h.send(bruno.token(), "POST", "/kanri/v1/tenants/"+id.String()+"/close", newKey(), map[string]any{"reason": "asked again"}), 202, "")
+	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants/"+id.String()+"/close/approve", newKey(), nil), 200, "")
+	h.checkDeclaredCodes()
+}
+
+func TestOnlyOperatorsManageTenantsAndCustomersReadTheirOwn(t *testing.T) {
+	h := newHarness(t)
+	h.createStarterPlan()
+	id := h.createTenant("Self")
+	customer := customerToken(id, "kanri:tenant:read", "kanri:tenants:read")
+
+	h.expect(h.send(customer, "GET", "/kanri/v1/tenants/"+id.String(), "", nil), 403, "KANRI-0001")
+	self := h.expect(h.send(customer, "GET", "/kanri/v1/tenant", "", nil), 200, "").body
+	if self["id"] != id.String() || self["status"] != "provisioning" {
+		t.Fatalf("own tenant = %v", self)
+	}
+	h.expect(h.send(ana.token(), "GET", "/kanri/v1/tenant", "", nil), 403, "")
+	h.expect(h.send(customerToken(ids.NewV7(), "kanri:tenant:read"), "GET", "/kanri/v1/tenant", "", nil), 401, "KUMI-0013")
+	h.expect(h.send("", "GET", "/kanri/v1/tenants", "", nil), 401, "KUMI-0002")
+
+	page := h.expect(h.send(ana.token(), "GET", "/kanri/v1/tenants?limit=1", "", nil), 200, "").body
+	if list := page["tenants"].([]any); len(list) != 1 || page["next"] != nil {
+		t.Fatalf("page = %v", page)
+	}
+	file := h.send(ana.token(), "GET", "/kanri/v1/tenants/"+id.String()+"/registry-file", "", nil)
+	h.expect(file, 200, "")
+	path := filepath.Join(t.TempDir(), "tenants.json")
+	if err := os.WriteFile(path, file.raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	records, err := registry.ReadFile(path)
+	if err != nil || len(records) != 1 || records[0].TenantID != id {
+		t.Fatalf("registry file = %s %v", file.raw, err)
+	}
+	h.checkDeclaredCodes()
+}
+
+func TestIdempotencyKeyReplaysAndRefusesAnotherBody(t *testing.T) {
+	h := newHarness(t)
+	h.createStarterPlan()
+	key := newKey()
+	body := map[string]any{"name": "Once", "plan_id": "starter", "plan_version": 1}
+	first := h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", key, body), 201, "")
+	again := h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", key, body), 201, "")
+	if first.body["id"] != again.body["id"] {
+		t.Fatalf("replay created another tenant: %v and %v", first.body["id"], again.body["id"])
+	}
+	if n := h.countRows(`SELECT count(*) FROM tenants`); n != 1 {
+		t.Fatalf("tenants = %d, want 1", n)
+	}
+	if n := h.countRows(`SELECT count(*) FROM outbox`); n != 1 {
+		t.Fatalf("outbox = %d, want 1", n)
+	}
+	body["name"] = "Twice"
+	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", key, body), 422, "KUMI-0008")
+	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", "", body), 400, "")
+	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", newKey(), map[string]any{"name": "X", "plan_id": "starter", "plan_version": 9}), 404, "KANRI-0006")
+	h.checkDeclaredCodes()
+}
+
+func TestChangeContractPublishesNewEntitlements(t *testing.T) {
+	h := newHarness(t)
+	h.createStarterPlan()
+	id := h.createTenant("Grows")
+	reg := h.startFeed()
+	h.publish()
+	before := h.waitForStatus(reg, id, "provisioning")
+
+	body := map[string]any{"plan_id": "starter", "plan_version": 1, "overrides": map[string]any{"kura": map[string]any{"rate": map[string]any{"rps": 500, "burst": 1000}}}}
+	h.expect(h.send(ana.token(), "PUT", "/kanri/v1/tenants/"+id.String()+"/contract", newKey(), body), 200, "")
+	h.publish()
+	h.eventually("new entitlements", func() bool {
+		rec, ok := reg.Lookup(id)
+		return ok && rec.Version > before.Version && rec.Products["kura"].Rate != nil && rec.Products["kura"].Rate.RPS == 500
+	})
+	bad := map[string]any{"plan_id": "starter", "plan_version": 1, "overrides": map[string]any{"mado": map[string]any{}}}
+	h.expect(h.send(ana.token(), "PUT", "/kanri/v1/tenants/"+id.String()+"/contract", newKey(), bad), 400, "KUMI-0010")
+	h.checkDeclaredCodes()
+}
