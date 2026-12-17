@@ -1,0 +1,87 @@
+package bootstrap
+
+import (
+	"log/slog"
+
+	"github.com/kumi-blocks/libs/kumi-core/go/clock"
+	"github.com/kumi-blocks/libs/kumi-core/go/errs"
+	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+
+	commercialpg "github.com/kumi-blocks/kanri/internal/commercial/adapters/postgres"
+	commercialcmd "github.com/kumi-blocks/kanri/internal/commercial/command"
+	commercial "github.com/kumi-blocks/kanri/internal/commercial/domain"
+	commercialapi "github.com/kumi-blocks/kanri/internal/commercial/httpapi"
+	commercialq "github.com/kumi-blocks/kanri/internal/commercial/query"
+	"github.com/kumi-blocks/kanri/internal/platform/audit"
+	"github.com/kumi-blocks/kanri/internal/platform/httpkit"
+	"github.com/kumi-blocks/kanri/internal/platform/idempotency"
+	"github.com/kumi-blocks/kanri/internal/platform/pgtx"
+	tenantspg "github.com/kumi-blocks/kanri/internal/tenants/adapters/postgres"
+	tenantscmd "github.com/kumi-blocks/kanri/internal/tenants/command"
+	"github.com/kumi-blocks/kanri/internal/tenants/domain"
+	tenantsapi "github.com/kumi-blocks/kanri/internal/tenants/httpapi"
+	tenantsq "github.com/kumi-blocks/kanri/internal/tenants/query"
+)
+
+// ListCatalog is every code Kanri answers besides the chain ones; the contract test fails when a route declares none.
+func ListCatalog() []errs.Definition {
+	return []errs.Definition{
+		httpkit.ErrPlatformTenantRequired, domain.ErrInvalidTransition, domain.ErrMFARequired, domain.ErrCloseNotApproved,
+		domain.ErrTenantNotFound, commercial.ErrPlanNotFound, commercial.ErrPlanExists, httpkit.ErrCustomerTokenRequired,
+		errs.IdempotencyKeyRequired, errs.IdempotencyKeyReused, errs.IdempotencyInProgress, errs.InvalidField, errs.InvalidCursor,
+		errs.Conflict,
+	}
+}
+
+// Modules is every piece of Kanri over one database: the stores, the outbox of the registry and the use cases.
+type Modules struct {
+	DB        *pgtx.DB
+	Tenants   *tenantspg.Store
+	Plans     *commercialpg.Store
+	Registry  *tenantspg.Registry
+	Lifecycle tenantscmd.LifecycleDeps
+	Clock     clock.Clock
+	Logger    *slog.Logger
+}
+
+func NewModules(db *pgtx.DB, topic string, c clock.Clock, logger *slog.Logger) *Modules {
+	tenants := tenantspg.NewStore(db)
+	registry := tenantspg.NewRegistry(db, topic)
+	return &Modules{
+		DB: db, Tenants: tenants, Plans: commercialpg.NewStore(db), Registry: registry, Clock: c, Logger: logger,
+		Lifecycle: tenantscmd.LifecycleDeps{Tenants: tenants, Outbox: registry, Idempotency: idempotency.NewStore(db), Audit: audit.Log{}, Clock: c},
+	}
+}
+
+// BuildRoutes is the HTTP surface of every module. With a nil Modules the handlers are empty: enough to export the
+// OpenAPI document.
+func BuildRoutes(m *Modules, platform ids.UUID) []httpkit.Register {
+	caller := httpkit.Caller{Platform: platform}
+	if m == nil {
+		return []httpkit.Register{tenantsapi.Handlers{Caller: caller}.Register, commercialapi.Handlers{Caller: caller}.Register}
+	}
+	l := m.Lifecycle
+	tenants := tenantsapi.Handlers{
+		Caller:            caller,
+		CreateTenant:      tenantscmd.NewCreateTenant(tenantscmd.CreateTenantDeps{LifecycleDeps: l, Plans: m.Plans, IDs: ids.NewGenerator(m.Clock)}),
+		SuspendTenant:     tenantscmd.NewSuspendTenant(l),
+		ReactivateTenant:  tenantscmd.NewReactivateTenant(l),
+		RequestClose:      tenantscmd.NewRequestClose(l),
+		ApproveClose:      tenantscmd.NewApproveClose(l),
+		ChangeContract:    tenantscmd.NewChangeContract(tenantscmd.ChangeContractDeps{LifecycleDeps: l, Plans: m.Plans}),
+		RepublishRegistry: tenantscmd.NewRepublishRegistry(tenantscmd.RepublishRegistryDeps{LifecycleDeps: l, Reader: m.Tenants}),
+		Tenants:           tenantsq.NewTenants(m.Tenants),
+	}
+	plans := commercialapi.Handlers{
+		Caller:            caller,
+		CreatePlan:        commercialcmd.NewCreatePlan(commercialcmd.CreatePlanDeps{Plans: m.Plans, Idempotency: l.Idempotency, Audit: l.Audit, Clock: m.Clock}),
+		CreatePlanVersion: commercialcmd.NewCreatePlanVersion(commercialcmd.CreatePlanVersionDeps{Plans: m.Plans, Idempotency: l.Idempotency, Audit: l.Audit, Clock: m.Clock}),
+		Plans:             commercialq.NewPlans(m.Plans),
+	}
+	return []httpkit.Register{tenants.Register, plans.Register}
+}
+
+// ExportSpec is the OpenAPI document Kanri serves.
+func ExportSpec() ([]byte, error) {
+	return httpkit.ExportSpec(ListCatalog(), BuildRoutes(nil, ids.Nil)...)
+}

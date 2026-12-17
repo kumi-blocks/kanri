@@ -1,0 +1,13 @@
+# A última regra que casa com o caminho vence. Módulo novo ganha uma linha aqui (ADR-0004).
+*                                          @kumi/platform
+
+/internal/platform/                        @kumi/platform
+
+/api/                                      @kumi/platform
+
+/internal/tenants/                         @kumi/platform
+/internal/commercial/                      @kumi/platform
+/migrations/kanri/                         @kumi/platform
+
+/.golangci.yml                             @kumi/platform
+/CODEOWNERS                                @kumi/platform

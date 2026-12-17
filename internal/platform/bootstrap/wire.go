@@ -1,0 +1,187 @@
+package bootstrap
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
+	"github.com/kumi-blocks/libs/kumi-core/go/clock"
+	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-events/go/relay"
+	"github.com/kumi-blocks/libs/kumi-runtime/go/app"
+	"github.com/kumi-blocks/libs/kumi-runtime/go/config"
+	"github.com/kumi-blocks/libs/kumi-store/go/postgres"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
+
+	"github.com/kumi-blocks/kanri/internal/platform/httpkit"
+	"github.com/kumi-blocks/kanri/internal/platform/pgtx"
+	"github.com/kumi-blocks/kanri/internal/tenants/adapters/kafka"
+	"github.com/kumi-blocks/kanri/internal/tenants/adapters/kagi"
+	tenantspg "github.com/kumi-blocks/kanri/internal/tenants/adapters/postgres"
+	tenantscmd "github.com/kumi-blocks/kanri/internal/tenants/command"
+)
+
+const (
+	serviceName = "platform-kanri"
+	eventSource = "/kanri"
+)
+
+func Run(ctx context.Context, version string) error {
+	a, err := app.New(ctx, app.Options{ServiceName: serviceName, Version: version})
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load[Config]()
+	if err != nil {
+		return err
+	}
+	platform, err := cfg.readPlatformTenant()
+	if err != nil {
+		return err
+	}
+	pool, err := postgres.NewPool(ctx, cfg.Database)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	a.AddReadinessCheck("postgres", postgres.NewReadinessCheck(pool))
+	modules := NewModules(pgtx.New(pool), cfg.Topic, clock.System(), a.Logger())
+	if a.RunMode().RunsAPI() {
+		if err = addAPI(a, cfg, modules, platform); err != nil {
+			return err
+		}
+	}
+	if a.RunMode().RunsWorker() {
+		closeWorker, err := addWorker(ctx, a, cfg, modules, platform)
+		if err != nil {
+			return err
+		}
+		defer closeWorker()
+	}
+	return a.Run(ctx)
+}
+
+func addAPI(a *app.App, cfg Config, m *Modules, platform ids.UUID) error {
+	if err := cfg.checkAPI(); err != nil {
+		return err
+	}
+	verifier, err := auth.NewVerifierFromConfig(cfg.Auth)
+	if err != nil {
+		return err
+	}
+	router, err := httpkit.NewRouter(httpkit.RouterConfig{
+		Verifier: verifier, Resolver: tenantspg.NewResolver(m.Tenants, platform), Logger: a.Logger(),
+		DocsMode: cfg.DocsMode, Catalog: ListCatalog(), Modules: BuildRoutes(m, platform),
+	})
+	if err != nil {
+		return err
+	}
+	a.AddHTTPAPI("http-api", router)
+	return nil
+}
+
+// Worker is every loop of the worker mode, built once the topic is known to be right.
+type Worker struct {
+	Publish  *tenantscmd.PublishRegistry
+	Audit    *tenantscmd.AuditRegistry
+	Identity *tenantscmd.ReconcileIdentity
+}
+
+// NewWorker builds the worker over a producer; identity is nil when Kagi is not configured.
+func NewWorker(m *Modules, topic *kafka.Topic, producer *kgo.Client, identity *kagi.Client, checkpointEvery time.Duration) (*Worker, error) {
+	r, err := relay.New(m.Registry, producer, relay.Config{Source: eventSource, Logger: m.Logger})
+	if err != nil {
+		return nil, err
+	}
+	w := &Worker{
+		Publish: tenantscmd.NewPublishRegistry(tenantscmd.PublishRegistryDeps{Relay: r, Publication: m.Registry, Topic: topic,
+			Audit: m.Lifecycle.Audit, Clock: m.Clock, Logger: m.Logger, CheckpointEvery: checkpointEvery}),
+		Audit: tenantscmd.NewAuditRegistry(tenantscmd.AuditRegistryDeps{LifecycleDeps: m.Lifecycle, UnitOfWork: m.DB,
+			Publication: m.Registry, Topic: topic, Logger: m.Logger}),
+	}
+	if identity != nil {
+		w.Identity = tenantscmd.NewReconcileIdentity(tenantscmd.ReconcileIdentityDeps{LifecycleDeps: m.Lifecycle, UnitOfWork: m.DB,
+			Queue: m.Tenants, Identity: identity, Logger: m.Logger})
+	}
+	return w, nil
+}
+
+func addWorker(ctx context.Context, a *app.App, cfg Config, m *Modules, platform ids.UUID) (func(), error) {
+	if err := cfg.checkWorker(); err != nil {
+		return nil, err
+	}
+	producer, err := relay.NewProducer(cfg.KafkaBrokers)
+	if err != nil {
+		return nil, err
+	}
+	topic := kafka.NewTopic(kafka.Config{Brokers: cfg.KafkaBrokers, Topic: cfg.Topic, Source: eventSource,
+		Replication: cfg.TopicReplication, PlatformTenantID: platform}, producer)
+	if err = topic.EnsureTopic(ctx); err != nil {
+		producer.Close()
+		return nil, err
+	}
+	identity, err := buildIdentity(ctx, cfg, a.Logger())
+	if err != nil {
+		producer.Close()
+		return nil, err
+	}
+	w, err := NewWorker(m, topic, producer, identity, cfg.CheckpointEvery)
+	if err != nil {
+		producer.Close()
+		return nil, err
+	}
+	logger := a.Logger()
+	a.AddWorker(app.NewPollingLoop("registry-publish", cfg.RelayInterval, logger, w.Publish.Execute))
+	a.AddWorker(app.NewPollingLoop("registry-audit", cfg.AuditEvery, logger, func(ctx context.Context) error {
+		_, auditErr := w.Audit.Execute(ctx)
+		return auditErr
+	}))
+	if w.Identity != nil {
+		a.AddWorker(app.NewPollingLoop("identity-reconcile", cfg.IdentityInterval, logger, func(ctx context.Context) error {
+			_, identityErr := w.Identity.Execute(ctx)
+			return identityErr
+		}))
+		if err = registerIdentityMetrics(m.Tenants, m.Clock); err != nil {
+			producer.Close()
+			return nil, err
+		}
+	}
+	return producer.Close, nil
+}
+
+// buildIdentity is the Kagi client, or nil with a warning while KAGI_URL is empty: new tenants then stay in
+// provisioning (ADR 13 section 5).
+func buildIdentity(ctx context.Context, cfg Config, logger *slog.Logger) (*kagi.Client, error) {
+	if cfg.Kagi.URL == "" {
+		logger.WarnContext(ctx, "kagi is not configured, new tenants stay in provisioning", "env", "KAGI_URL")
+		return nil, nil
+	}
+	return kagi.NewClient(ctx, cfg.Kagi)
+}
+
+func registerIdentityMetrics(store *tenantspg.Store, c clock.Clock) error {
+	meter := otel.Meter("github.com/kumi-blocks/kanri")
+	pending, err := meter.Int64ObservableGauge("kanri_identity_pending", metric.WithDescription("Tenants whose Kagi state is behind"))
+	if err != nil {
+		return fmt.Errorf("register kanri_identity_pending: %w", err)
+	}
+	oldest, err := meter.Float64ObservableGauge("kanri_identity_oldest_pending_seconds", metric.WithUnit("s"),
+		metric.WithDescription("Age of the oldest tenant whose Kagi state is behind"))
+	if err != nil {
+		return fmt.Errorf("register kanri_identity_oldest_pending_seconds: %w", err)
+	}
+	_, err = meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+		count, age, readErr := store.ReadIdentityLag(ctx, c.Now())
+		if readErr != nil {
+			return readErr
+		}
+		o.ObserveInt64(pending, int64(count))
+		o.ObserveFloat64(oldest, age.Seconds())
+		return nil
+	}, pending, oldest)
+	return err
+}
