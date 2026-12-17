@@ -3,7 +3,6 @@
 package integration
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,18 +12,11 @@ import (
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
-	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
 )
-
-type anyTenant struct{}
-
-func (anyTenant) Resolve(_ context.Context, id ids.UUID) (tenancy.Tenant, error) {
-	return tenancy.Tenant{ID: id}, nil
-}
 
 func admit(t *testing.T, reg *registry.Registry, product string, id ids.UUID) string {
 	t.Helper()
-	gate, err := registry.NewGate(reg, product, anyTenant{})
+	gate, err := registry.NewGate(reg, product)
 	if err != nil {
 		t.Fatal(err)
 	}
