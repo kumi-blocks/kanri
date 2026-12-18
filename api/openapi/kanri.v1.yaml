@@ -4478,3 +4478,61 @@ x-kumi-errors:
     name: unavailable
     status: 503
     title: Service unavailable
+x-kumi-scopes:
+  module: kanri
+  scopes:
+    - name: kanri:tenant:read
+      description: "Read your own tenant: its state, plan and contracted products"
+      label:
+        en: Home
+        pt: Início
+    - name: kanri:tenants:read
+      description: Read every tenant, its contract and its state in Kagi
+      label:
+        en: Tenants
+        pt: Tenants
+      marks:
+        - platform_only
+    - name: kanri:tenants:write
+      description: Create tenants and change their contract
+      label:
+        en: Tenants
+        pt: Tenants
+      marks:
+        - platform_only
+    - name: kanri:tenants:lifecycle
+      description: Suspend and reactivate tenants and request or approve their closing
+      label:
+        en: Tenants
+        pt: Tenants
+      marks:
+        - platform_only
+        - step_up
+    - name: kanri:licenses:read
+      description: Read the registry file of a tenant
+      label:
+        en: Registry
+        pt: Registro
+      marks:
+        - platform_only
+    - name: kanri:registry:write
+      description: Publish the tenant registry again
+      label:
+        en: Registry
+        pt: Registro
+      marks:
+        - platform_only
+    - name: kanri:plans:read
+      description: Read plans and their versions
+      label:
+        en: Plans
+        pt: Planos
+      marks:
+        - platform_only
+    - name: kanri:plans:write
+      description: Create plans and their versions
+      label:
+        en: Plans
+        pt: Planos
+      marks:
+        - platform_only

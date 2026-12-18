@@ -93,8 +93,20 @@ type ListPlansOutput struct {
 
 var idempotencyErrors = []errs.Definition{errs.IdempotencyKeyRequired, errs.IdempotencyKeyReused, errs.IdempotencyInProgress}
 
+var pagePlans = httpkit.PageLabel{EN: "Plans", PT: "Planos"}
+
+// ListScopes is every scope the plan operations require; plans are managed only from the platform tenant (ADR 32).
+func ListScopes() []httpkit.ScopeDeclaration {
+	platformOnly := []string{httpkit.MarkPlatformOnly}
+	return []httpkit.ScopeDeclaration{
+		{Name: ScopeRead, Description: "Read plans and their versions", Label: pagePlans, Marks: platformOnly},
+		{Name: ScopeWrite, Description: "Create plans and their versions", Label: pagePlans, Marks: platformOnly},
+	}
+}
+
 // Register adds the plan operations to api.
 func (h Handlers) Register(api huma.API) {
+	httpkit.DeclareScopes(api, ListScopes()...)
 	writeErrors := append([]errs.Definition{httpkit.ErrPlatformTenantRequired, errs.InvalidField}, idempotencyErrors...)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{

@@ -182,8 +182,30 @@ func declare(op huma.Operation, defs ...errs.Definition) huma.Operation {
 	return apierr.Declare(op, defs...)
 }
 
+var (
+	pageHome     = httpkit.PageLabel{EN: "Home", PT: "Início"}
+	pageTenants  = httpkit.PageLabel{EN: "Tenants", PT: "Tenants"}
+	pageRegistry = httpkit.PageLabel{EN: "Registry", PT: "Registro"}
+	platformOnly = []string{httpkit.MarkPlatformOnly}
+)
+
+// ListScopes is every scope the tenant operations require, with the marks of ADR 32: the operator scopes are only for
+// the platform tenant, and the lifecycle also asks for step-up.
+func ListScopes() []httpkit.ScopeDeclaration {
+	return []httpkit.ScopeDeclaration{
+		{Name: ScopeSelf, Description: "Read your own tenant: its state, plan and contracted products", Label: pageHome},
+		{Name: ScopeRead, Description: "Read every tenant, its contract and its state in Kagi", Label: pageTenants, Marks: platformOnly},
+		{Name: ScopeWrite, Description: "Create tenants and change their contract", Label: pageTenants, Marks: platformOnly},
+		{Name: ScopeLifecycle, Description: "Suspend and reactivate tenants and request or approve their closing", Label: pageTenants,
+			Marks: []string{httpkit.MarkPlatformOnly, httpkit.MarkStepUp}},
+		{Name: ScopeLicenses, Description: "Read the registry file of a tenant", Label: pageRegistry, Marks: platformOnly},
+		{Name: ScopeRegistry, Description: "Publish the tenant registry again", Label: pageRegistry, Marks: platformOnly},
+	}
+}
+
 // Register adds the tenant operations to api.
 func (h Handlers) Register(api huma.API) {
+	httpkit.DeclareScopes(api, ListScopes()...)
 	h.registerReads(api)
 	h.registerLifecycle(api)
 	h.registerContract(api)

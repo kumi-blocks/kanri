@@ -36,6 +36,8 @@ As rotas de operação só aceitam token do tenant de plataforma (`KANRI_PLATFOR
 | `GET .../tenants/{tenant_id}/registry-file` | `kanri:licenses:read` | o `tenants.json` do BYOC (`TENANCY_FEED=file`) |
 | `GET /kanri/v1/tenant` | `kanri:tenant:read` | o tenant do próprio token, para o cliente |
 
+O bloco `x-kumi-scopes` na raiz do contrato (ADR 32) declara cada escopo com descrição, rótulo da página do console (`en` e `pt`) e marcas, e é a fonte do catálogo do Kagi. Cada módulo declara os seus no `Register` (`ListScopes` em `tenants/httpapi` e `commercial/httpapi`). Todo escopo das rotas de operador (`KANRI-0001`) é `platform_only`, e `kanri:tenants:lifecycle` também é `step_up`. `TestScopeBlockDeclaresExactlyTheScopesTheRoutesRequire` reprova escopo usado sem declaração e escopo declarado sem rota, e `TestPlatformOnlyMarksTheScopesOfTheOperatorRoutes` amarra a marca às rotas de operador.
+
 ## Kagi
 
 O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (client credentials, escopo `kagi:tenants:write`). 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. O endpoint ainda não existe no Kagi: sem `KAGI_URL` o `worker` avisa e um tenant novo fica em `provisioning`.
