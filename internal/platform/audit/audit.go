@@ -24,7 +24,8 @@ const (
 	ActorTypeSystem = "system"
 )
 
-// Actor is the verified caller of a change, or the system for the workers.
+// Actor is the verified caller of a change, or the system for the workers. Name is the display name from the name
+// claim: it goes only in the erasable actor label, never in the signed details (ADR 27).
 type Actor struct {
 	Subject  string
 	ClientID string
@@ -51,6 +52,14 @@ func (a Actor) ReadID() string {
 		return a.Subject
 	}
 	return a.ClientID
+}
+
+// ReadLabel answers the display name of a person or app; the system has none.
+func (a Actor) ReadLabel() string {
+	if a.ReadType() == ActorTypeSystem {
+		return ""
+	}
+	return a.Name
 }
 
 // BuildEventActor is the actor of the ce_actorid and ce_actortype headers; the workers act as the kanri job.
@@ -99,7 +108,8 @@ func (l Log) Record(ctx context.Context, e Entry) error {
 	}
 	fact := auditfact.Fact{
 		ID: ids.NewV7(), Action: e.Action, TargetType: e.TargetType, TargetID: e.TargetID, Result: auditfact.ResultSuccess,
-		Reason: e.Reason, Version: e.Version, Details: e.Details, Operator: l.buildOperator(e, trail), OccurredAt: e.At,
+		ActorLabel: e.Actor.ReadLabel(), Reason: e.Reason, Version: e.Version, Details: e.Details,
+		Operator: l.buildOperator(e, trail), OccurredAt: e.At,
 	}
 	msg, err := auditfact.BuildMessage(Product, trail, fact, headers)
 	if err != nil {
@@ -112,11 +122,11 @@ func (l Log) Record(ctx context.Context, e Entry) error {
 }
 
 // buildOperator fills the operator block when a Kumi operator, with a token of the platform tenant, acts on a
-// customer tenant: name and role are shown in that tenant's trail, never email or phone.
+// customer tenant: id, role, reason and MFA go in that tenant's trail; the name goes in the actor label.
 func (l Log) buildOperator(e Entry, trail ids.UUID) *auditfact.Operator {
 	if e.Actor.ReadType() == ActorTypeSystem || e.Actor.TenantID != l.Platform || trail == l.Platform {
 		return nil
 	}
-	return &auditfact.Operator{ID: e.Actor.ReadID(), Name: e.Actor.Name, Role: auditfact.RoleKumiOperator, Reason: e.Reason,
-		MFA: e.Actor.MFA, ApprovedBy: e.ApprovedBy}
+	return &auditfact.Operator{ID: e.Actor.ReadID(), Role: auditfact.RoleKumiOperator, Reason: e.Reason, MFA: e.Actor.MFA,
+		ApprovedBy: e.ApprovedBy}
 }

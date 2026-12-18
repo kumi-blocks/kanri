@@ -84,10 +84,13 @@ func (h *harness) findPublishedFact(id ids.UUID) *kgo.Record {
 	}
 }
 
-func checkOperator(t *testing.T, f recordedFact, want auditfact.Operator) {
+func checkOperator(t *testing.T, f recordedFact, label string, want auditfact.Operator) {
 	t.Helper()
 	if f.fact.Operator == nil || *f.fact.Operator != want {
 		t.Fatalf("operator = %+v, want %+v", f.fact.Operator, want)
+	}
+	if f.fact.ActorLabel != label {
+		t.Fatalf("actor label = %q, want %q", f.fact.ActorLabel, label)
 	}
 	if f.headers[cloudevent.HeaderActorID] != want.ID || f.headers[cloudevent.HeaderActorType] != cloudevent.ActorUser {
 		t.Fatalf("actor headers = %v, want %s user", f.headers, want.ID)
@@ -114,7 +117,7 @@ func TestOperatorActionGoesToTheTargetTenantTrail(t *testing.T) {
 	case f.fact.Reason != "payment", f.fact.Version == 0, f.fact.Details["note"] != "invoice 42", f.fact.OccurredAt.IsZero():
 		t.Fatalf("fact = %+v", f.fact)
 	}
-	checkOperator(t, f, auditfact.Operator{ID: ana.subject, Name: ana.name, Role: auditfact.RoleKumiOperator, Reason: "payment", MFA: true})
+	checkOperator(t, f, ana.name, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "payment", MFA: true})
 
 	h.publish()
 	record := h.findPublishedFact(f.id)
@@ -125,8 +128,14 @@ func TestOperatorActionGoesToTheTargetTenantTrail(t *testing.T) {
 		t.Fatalf("published headers = %v", kafkatest.ReadHeaders(record))
 	}
 	var published auditfact.Fact
-	if err := json.Unmarshal(record.Value, &published); err != nil || published.Operator == nil || published.Operator.Name != ana.name {
+	if err := json.Unmarshal(record.Value, &published); err != nil || published.Operator == nil || published.ActorLabel != ana.name {
 		t.Fatalf("published fact = %s %v", record.Value, err)
+	}
+	var raw struct {
+		Operator map[string]any `json:"operator"`
+	}
+	if err := json.Unmarshal(record.Value, &raw); err != nil || raw.Operator["name"] != nil {
+		t.Fatalf("published operator has a name: %s %v", record.Value, err)
 	}
 	if n := h.countRows(`SELECT count(*) FROM outbox WHERE published_at IS NULL`); n != 0 {
 		t.Fatalf("unpublished outbox rows = %d, want 0", n)
@@ -145,12 +154,12 @@ func TestCloseApprovalCarriesTheApprover(t *testing.T) {
 	h.expect(h.send(bruno.token(), "POST", path+"/close/approve", newKey(), nil), 200, "")
 
 	requested := h.readOneFact("tenant.close_requested")
-	checkOperator(t, requested, auditfact.Operator{ID: ana.subject, Name: ana.name, Role: auditfact.RoleKumiOperator, Reason: "contract ended", MFA: true})
+	checkOperator(t, requested, ana.name, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended", MFA: true})
 	closed := h.readOneFact("tenant.closed")
 	if closed.tenantID != id || closed.fact.Details["requested_by"] != ana.subject {
 		t.Fatalf("closed fact = %+v in trail %s", closed.fact, closed.tenantID)
 	}
-	checkOperator(t, closed, auditfact.Operator{ID: bruno.subject, Name: bruno.name, Role: auditfact.RoleKumiOperator, Reason: "contract ended",
+	checkOperator(t, closed, bruno.name, auditfact.Operator{ID: bruno.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended",
 		MFA: true, ApprovedBy: bruno.subject})
 }
 
@@ -164,8 +173,8 @@ func TestPlanChangesGoToThePlatformTrail(t *testing.T) {
 		if f.tenantID != platformTenant || f.fact.TargetType != "plan" || f.fact.TargetID != "starter" || f.fact.Operator != nil {
 			t.Fatalf("%s fact = %+v in trail %s", action, f.fact, f.tenantID)
 		}
-		if f.headers[cloudevent.HeaderActorID] != ana.subject {
-			t.Fatalf("%s headers = %v", action, f.headers)
+		if f.headers[cloudevent.HeaderActorID] != ana.subject || f.fact.ActorLabel != ana.name {
+			t.Fatalf("%s headers = %v, label %q", action, f.headers, f.fact.ActorLabel)
 		}
 	}
 	if n := h.countRows(`SELECT count(*) FROM pg_tables WHERE tablename = 'audit_log'`); n != 0 {
@@ -185,7 +194,7 @@ func TestRemovalBySystemHasTheSystemActor(t *testing.T) {
 	h.clock.Advance(91 * 24 * time.Hour)
 	h.publish()
 	f := h.readOneFact("tenant.removed")
-	if f.tenantID != id || f.fact.Operator != nil || f.headers[cloudevent.HeaderActorID] != "kanri" || f.headers[cloudevent.HeaderActorType] != cloudevent.ActorSystem {
+	if f.tenantID != id || f.fact.Operator != nil || f.fact.ActorLabel != "" || f.headers[cloudevent.HeaderActorID] != "kanri" || f.headers[cloudevent.HeaderActorType] != cloudevent.ActorSystem {
 		t.Fatalf("removed fact = %+v %v in trail %s", f.fact, f.headers, f.tenantID)
 	}
 }

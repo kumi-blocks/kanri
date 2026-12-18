@@ -166,7 +166,7 @@ func readActor(ctx context.Context) (audit.Actor, error) {
 	if !ok {
 		return audit.Actor{}, errs.New(errs.Unauthenticated, "")
 	}
-	return audit.Actor{Subject: claims.Subject, ClientID: claims.ClientID, TenantID: claims.TenantID, Name: claims.Name, MFA: claims.HasMFA()}, nil
+	return audit.Actor{Subject: claims.Subject, ClientID: claims.ClientID, TenantID: claims.TenantID, Name: auth.ReadActorLabel(ctx), MFA: claims.HasMFA()}, nil
 }
 
 // RequireOperator answers the actor of a token of the platform tenant, or KANRI-0001.
