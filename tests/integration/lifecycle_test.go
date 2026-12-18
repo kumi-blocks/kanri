@@ -11,6 +11,8 @@ import (
 
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-events/go/auditfact"
+	"github.com/kumi-blocks/libs/kumi-events/go/cloudevent"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
 )
 
@@ -31,8 +33,8 @@ func admit(t *testing.T, reg *registry.Registry, product string, id ids.UUID) st
 }
 
 // TestTenantLifecycle drives a tenant from creation to removal through the API, the worker and a product reading
-// kanri.tenant.v1: provisioning until Kagi applies, active, suspended, reactivated, closed by two operators and
-// removed from the registry 90 days later.
+// kanri.tenant.v1: provisioning until Kagi applies, active, suspended, reactivated, closed by two operators with the
+// approver in the closing fact, and removed from the registry 90 days later by the kanri job.
 func TestTenantLifecycle(t *testing.T) {
 	h := newHarness(t)
 	h.createStarterPlan()
@@ -135,6 +137,14 @@ func checkClose(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
 	if closed["status"] != "closed" || closed["purge_after"] == nil {
 		t.Fatalf("closed tenant = %v", closed)
 	}
+	requested := h.readOneFact("tenant.close_requested")
+	checkOperator(t, requested, ana.name, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended", MFA: true})
+	approved := h.readOneFact("tenant.closed")
+	if approved.tenantID != id || approved.fact.Details["requested_by"] != ana.subject {
+		t.Fatalf("closed fact = %+v in trail %s", approved.fact, approved.tenantID)
+	}
+	checkOperator(t, approved, bruno.name, auditfact.Operator{ID: bruno.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended",
+		MFA: true, ApprovedBy: bruno.subject})
 	h.publish()
 	h.waitForStatus(reg, id, "closed")
 	if code := admit(t, reg, "kura", id); code != "KUMI-0013" {
@@ -156,6 +166,11 @@ func checkRemoval(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID)
 		_, ok := reg.Lookup(id)
 		return !ok
 	})
+	removed := h.readOneFact("tenant.removed")
+	if removed.tenantID != id || removed.fact.Operator != nil || removed.fact.ActorLabel != "" ||
+		removed.headers[cloudevent.HeaderActorID] != "kanri" || removed.headers[cloudevent.HeaderActorType] != cloudevent.ActorSystem {
+		t.Fatalf("removed fact = %+v %v in trail %s", removed.fact, removed.headers, removed.tenantID)
+	}
 	h.expect(h.send(ana.token(), "GET", "/kanri/v1/tenants/"+id.String(), "", nil), 404, "KANRI-0005")
 }
 

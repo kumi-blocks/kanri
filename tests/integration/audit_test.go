@@ -142,27 +142,6 @@ func TestOperatorActionGoesToTheTargetTenantTrail(t *testing.T) {
 	}
 }
 
-// TestCloseApprovalCarriesTheApprover: the closing fact names the second operator as the one who approved, and the
-// first one stays in its details.
-func TestCloseApprovalCarriesTheApprover(t *testing.T) {
-	h := newHarness(t)
-	h.createStarterPlan()
-	id := h.createTenant("Closing")
-	h.reconcile()
-	path := "/kanri/v1/tenants/" + id.String()
-	h.expect(h.send(ana.token(), "POST", path+"/close", newKey(), map[string]any{"reason": "contract ended"}), 202, "")
-	h.expect(h.send(bruno.token(), "POST", path+"/close/approve", newKey(), nil), 200, "")
-
-	requested := h.readOneFact("tenant.close_requested")
-	checkOperator(t, requested, ana.name, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended", MFA: true})
-	closed := h.readOneFact("tenant.closed")
-	if closed.tenantID != id || closed.fact.Details["requested_by"] != ana.subject {
-		t.Fatalf("closed fact = %+v in trail %s", closed.fact, closed.tenantID)
-	}
-	checkOperator(t, closed, bruno.name, auditfact.Operator{ID: bruno.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended",
-		MFA: true, ApprovedBy: bruno.subject})
-}
-
 // TestPlanChangesGoToThePlatformTrail: a plan has no target tenant, so its facts go to the platform tenant's trail,
 // without the operator block, and Kanri has no audit_log table anymore.
 func TestPlanChangesGoToThePlatformTrail(t *testing.T) {
@@ -179,22 +158,5 @@ func TestPlanChangesGoToThePlatformTrail(t *testing.T) {
 	}
 	if n := h.countRows(`SELECT count(*) FROM pg_tables WHERE tablename = 'audit_log'`); n != 0 {
 		t.Fatalf("audit_log tables = %d, want 0", n)
-	}
-}
-
-// TestRemovalBySystemHasTheSystemActor: the worker that removes a tenant after 90 days records it as the kanri job.
-func TestRemovalBySystemHasTheSystemActor(t *testing.T) {
-	h := newHarness(t)
-	h.createStarterPlan()
-	id := h.createTenant("Removed")
-	h.reconcile()
-	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants/"+id.String()+"/close", newKey(), map[string]any{"reason": "end"}), 202, "")
-	h.expect(h.send(bruno.token(), "POST", "/kanri/v1/tenants/"+id.String()+"/close/approve", newKey(), nil), 200, "")
-	h.publish()
-	h.clock.Advance(91 * 24 * time.Hour)
-	h.publish()
-	f := h.readOneFact("tenant.removed")
-	if f.tenantID != id || f.fact.Operator != nil || f.fact.ActorLabel != "" || f.headers[cloudevent.HeaderActorID] != "kanri" || f.headers[cloudevent.HeaderActorType] != cloudevent.ActorSystem {
-		t.Fatalf("removed fact = %+v %v in trail %s", f.fact, f.headers, f.tenantID)
 	}
 }
