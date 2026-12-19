@@ -84,7 +84,7 @@ Métricas do `worker`: `kanri_identity_pending` e `kanri_identity_oldest_pending
 | `make lint` | gofmt, `go vet`, golangci-lint, squawk nas migrações (`migrate-lint`) e o contrato igual ao do código (`api-lint`) | |
 | `make test-integration` | integração em `tests/integration` | Docker |
 
-O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge no `develop`, com a `libs` clonada ao lado. A integração roda pelo `integration.yml`, disparado à mão (`workflow_dispatch`).
+O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge no `develop`. A integração roda pelo `integration.yml`, disparado à mão (`workflow_dispatch`).
 
 `make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, a remoção após 90 dias, a perda do tópico, a idempotência e as falhas do Kagi.
 
