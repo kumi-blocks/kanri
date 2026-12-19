@@ -10,8 +10,8 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/kumi-blocks/libs/kumi-store/go/postgres"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 )
@@ -29,7 +29,7 @@ type Migrator struct {
 }
 
 func New(databaseURL string, source fs.FS) (*Migrator, error) {
-	config, err := pgx.ParseConfig(databaseURL)
+	config, err := postgres.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
