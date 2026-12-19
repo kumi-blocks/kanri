@@ -2,6 +2,15 @@
 
 Binário do Kanri, o plano de controle da Kumi: tenants e o ciclo de vida deles, o catálogo de planos e o registro de tenants que os produtos leem. As decisões estão no ADR 09 e no ADR 13 do repositório `architecture`.
 
+## Objetivo
+
+- Ser o dono do tenant: criação, contrato (plano e produtos), suspensão, reativação e encerramento com dois operadores.
+- Publicar o estado inteiro de cada tenant no tópico compactado `kanri.tenant.v1`. Cada produto lê esse registro pela `kumi-tenancy` e recusa sozinho o tenant que não pode atender (ADR 02).
+- Levar o estado do tenant ao Kagi, que cria e liga a organização e os apps de login.
+- Manter o catálogo de planos, em versões que nunca mudam depois de publicadas.
+
+O Kanri não guarda pessoas nem credenciais (são do Kagi) e não cria nada por tenant dentro dos produtos: os dados dos produtos ficam isolados por RLS na coluna `tid` (ADR 21).
+
 | Deployment | `RUN_MODE` | O que roda |
 |---|---|---|
 | `platform-kanri-api` | `api` | as rotas `/kanri/v1/...` |
@@ -14,8 +23,6 @@ Binário do Kanri, o plano de controle da Kumi: tenants e o ciclo de vida deles,
 Toda mudança grava, na mesma transação, um fato `kanri.audit.recorded.v1` no outbox (ADR 23), que o Kiroku lê de `kanri.audit.v1`. O fato vai para a trilha do tenant alvo; o que não tem tenant alvo (planos) vai para a do tenant de plataforma. Quando um operador da Kumi age sobre um tenant de cliente, o fato leva o bloco `operator` (`sub`, nome do claim `name`, papel `kumi_operator`, motivo, MFA e, no encerramento, quem aprovou), nunca e-mail nem telefone. O ator vai nos headers `ce_actorid` e `ce_actortype`; os laços do `worker` agem como `system` `kanri`. Não há mais tabela `audit_log`.
 
 Todo tenant com algum produto recebe `nagare` e `kiroku` incluídos.
-
-`make build`, `make test`, `make test-integration`, `make lint`, `make migrate-lint`, `make openapi`, `make run`.
 
 ## Contrato
 
@@ -40,7 +47,17 @@ O bloco `x-kumi-scopes` na raiz do contrato (ADR 32) declara cada escopo com des
 
 ## Kagi
 
-O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (client credentials, escopo `kagi:tenants:write`). 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. O endpoint ainda não existe no Kagi: sem `KAGI_URL` o `worker` avisa e um tenant novo fica em `provisioning`.
+O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (client credentials, escopo `kagi:tenants:write`). 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. Sem `KAGI_URL`, o `worker` avisa e um tenant novo fica em `provisioning`.
+
+## Rodar
+
+O perfil `local` (`config/local.env`) usa o Postgres e o Redpanda do ambiente de dev e precisa de `KUMI_DEV_HOST`. O banco e o tópico levam o sufixo `KUMI_DEV_USER`, que vem do usuário do sistema. O processo sobe em `:8150`.
+
+```sh
+make run              # build, migrate up e o processo, com KUMI_ENV=local
+```
+
+`make migrate` e `make migrate-status` rodam só as migrações. `make openapi` regrava `api/openapi/kanri.v1.yaml`. O segredo do cliente do Kagi (`KAGI_CLIENT_SECRET`) vem só do ambiente.
 
 ## Configuração
 
@@ -59,6 +76,25 @@ O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, vers
 
 Métricas do `worker`: `kanri_identity_pending` e `kanri_identity_oldest_pending_seconds`.
 
-## Testes
+## Testar
+
+| Alvo | O que faz | Precisa de |
+|---|---|---|
+| `make test` | testes de unidade | |
+| `make lint` | gofmt, `go vet`, golangci-lint, squawk nas migrações (`migrate-lint`) e o contrato igual ao do código (`api-lint`) | |
+| `make test-integration` | integração em `tests/integration` | Docker |
+
+O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge no `develop`, com a `libs` clonada ao lado. A integração roda pelo `integration.yml`, disparado à mão (`workflow_dispatch`).
 
 `make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, a remoção após 90 dias, a perda do tópico, a idempotência e as falhas do Kagi.
+
+## ADRs
+
+- [09: O plano de controle](https://github.com/kumi-blocks/architecture/blob/develop/adr/09-plano-de-controle.md)
+- [13: Kanri e o registro de tenants nos produtos](https://github.com/kumi-blocks/architecture/blob/develop/adr/13-kanri-e-registro-de-tenants.md)
+- [21: Fim do Hashira: tenants pelo Kanri e RLS nos produtos](https://github.com/kumi-blocks/architecture/blob/develop/adr/21-fim-do-hashira-tenants-pelo-kanri-e-rls-nos-produtos.md)
+- [04: Planos, cotas, rate limit e licença](https://github.com/kumi-blocks/architecture/blob/develop/adr/04-planos-cotas-licenca.md)
+- [22: Chave de assinatura da licença e pacote do BYOC](https://github.com/kumi-blocks/architecture/blob/develop/adr/22-chave-da-licenca-e-pacote-do-byoc.md)
+- [23: Kiroku, a trilha de auditoria do cliente](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md)
+- [32: Escopos, profiles e áreas do console](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md)
+- [10: Documentação de API](https://github.com/kumi-blocks/architecture/blob/develop/adr/10-documentacao-de-api.md)
