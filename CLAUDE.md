@@ -22,7 +22,7 @@
 - Without `KAGI_URL` the `worker` only warns, and new tenants stay in `provisioning`. `config/local.env` leaves it empty.
 - `make test-integration` sets `DOCKER_HOST` from the current Docker context. Running `go test -tags integration` by hand may need it exported.
 - `KAGI_CLIENT_SECRET` is read from the environment only, never from a profile file.
-- `go.mod` resolves the libs from `../libs`. CI checks them out as a sibling.
+- `go.mod` requires the libs by published version, with no `replace`. Bump them with tools `scripts/release/libs-bump.sh <version>`; try an unreleased libs change from a `go.work` outside the repos. CI uses `GOWORK=off`.
 
 # Boundaries
 

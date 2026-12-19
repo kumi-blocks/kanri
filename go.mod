@@ -4,34 +4,18 @@ go 1.27.0
 
 toolchain go1.27.5
 
-replace github.com/kumi-blocks/libs/kumi-auth/go => ./../libs/kumi-auth/go
-
-replace github.com/kumi-blocks/libs/kumi-core/go => ./../libs/kumi-core/go
-
-replace github.com/kumi-blocks/libs/kumi-events/go => ./../libs/kumi-events/go
-
-replace github.com/kumi-blocks/libs/kumi-openapi/go => ./../libs/kumi-openapi/go
-
-replace github.com/kumi-blocks/libs/kumi-runtime/go => ./../libs/kumi-runtime/go
-
-replace github.com/kumi-blocks/libs/kumi-store/go => ./../libs/kumi-store/go
-
-replace github.com/kumi-blocks/libs/kumi-tenancy/go => ./../libs/kumi-tenancy/go
-
-replace github.com/kumi-blocks/libs/kumi-testkit/go => ./../libs/kumi-testkit/go
-
 require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/go-jose/go-jose/v4 v4.1.5
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/kumi-blocks/libs/kumi-auth/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-core/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-events/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-openapi/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-runtime/go v0.2.0
-	github.com/kumi-blocks/libs/kumi-store/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-tenancy/go v0.1.0
-	github.com/kumi-blocks/libs/kumi-testkit/go v0.1.0
+	github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1
+	github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.1
+	github.com/kumi-blocks/libs/kumi-events/go v0.1.0-snapshot.1
+	github.com/kumi-blocks/libs/kumi-openapi/go v0.1.0-snapshot.1
+	github.com/kumi-blocks/libs/kumi-runtime/go v0.1.0-snapshot.1
+	github.com/kumi-blocks/libs/kumi-store/go v0.1.0-snapshot.1
+	github.com/kumi-blocks/libs/kumi-tenancy/go v0.1.0-snapshot.1
+	github.com/kumi-blocks/libs/kumi-testkit/go v0.1.0-snapshot.1
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/twmb/franz-go v1.22.4
 	github.com/twmb/franz-go/pkg/kadm v1.20.1
