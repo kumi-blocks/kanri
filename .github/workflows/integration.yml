@@ -1,0 +1,32 @@
+name: integration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
+
+jobs:
+  integration:
+    name: Integration on Testcontainers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: kanri
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: kumi-blocks/libs
+          ref: develop
+          path: libs
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: kanri/go.mod
+          cache-dependency-path: kanri/go.sum
+      - run: make -C kanri test-integration
