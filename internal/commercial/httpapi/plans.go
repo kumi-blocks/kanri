@@ -152,7 +152,7 @@ func (h Handlers) Register(api huma.API) {
 	}, ScopeRead, "query"), domain.ErrPlanNotFound), h.readPlan)
 }
 
-func (h Handlers) readCatalog(ctx context.Context, _ *struct{}) (*CatalogOutput, error) {
+func (h Handlers) readCatalog(_ context.Context, _ *struct{}) (*CatalogOutput, error) {
 	out := &CatalogOutput{}
 	out.Body.Products = toCatalogItems(domain.SoldProducts)
 	out.Body.Extensions = toCatalogItems(domain.Extensions)
