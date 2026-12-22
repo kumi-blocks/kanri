@@ -3,8 +3,6 @@
 package integration
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -58,10 +56,8 @@ func checkProvisioning(t *testing.T, h *harness, reg *registry.Registry, id ids.
 	t.Helper()
 	h.publish()
 	rec := h.waitForStatus(reg, id, "provisioning")
-	for _, included := range []string{"nagare", "kiroku"} {
-		if _, ok := rec.Products[included]; !ok {
-			t.Fatalf("products = %v, want %s included", rec.Products, included)
-		}
+	if len(rec.Products) != 1 || !rec.IsExtensionOn("kiroku", h.clock.Now()) || rec.IsExtensionOn("nagare", h.clock.Now()) {
+		t.Fatalf("record = %+v, want kura, the trail on and nagare off", rec)
 	}
 	kura := rec.Products["kura"]
 	if kura.Rate == nil || kura.Rate.RPS != 50 || kura.ResourceLimits["ledgers"] != 5 {
@@ -98,7 +94,8 @@ func checkSuspension(t *testing.T, h *harness, reg *registry.Registry, id ids.UU
 	t.Helper()
 	path := "/kanri/v1/tenants/" + id.String()
 	suspend := map[string]any{"reason": "payment", "note": "invoice 42"}
-	h.expect(h.send(carla.token(), "POST", path+"/suspend", newKey(), suspend), 403, "KANRI-0003")
+	h.expect(h.send(carla.token(), "POST", path+"/suspend", newKey(), suspend), 401, "KUMI-0002")
+	h.expect(h.send(appToken(platformTenant, allScopes...), "POST", path+"/suspend", newKey(), suspend), 403, "KUMI-0004")
 	h.expect(h.send(ana.token(), "POST", path+"/suspend", newKey(), map[string]any{"reason": "boredom"}), 400, "KUMI-0001")
 	h.expect(h.send(ana.token(), "POST", path+"/suspend", newKey(), suspend), 200, "")
 	h.expect(h.send(ana.token(), "POST", path+"/suspend", newKey(), suspend), 409, "KANRI-0002")
@@ -126,7 +123,7 @@ func checkClose(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
 	t.Helper()
 	path := "/kanri/v1/tenants/" + id.String()
 	closeBody := map[string]any{"reason": "contract ended"}
-	h.expect(h.send(carla.token(), "POST", path+"/close", newKey(), closeBody), 403, "KANRI-0003")
+	h.expect(h.send(carla.token(), "POST", path+"/close", newKey(), closeBody), 401, "KUMI-0002")
 	h.expect(h.send(ana.token(), "POST", path+"/close", newKey(), closeBody), 202, "")
 	h.expect(h.send(ana.token(), "POST", path+"/close", newKey(), closeBody), 409, "KUMI-0006")
 	h.expect(h.send(ana.token(), "POST", path+"/close/approve", newKey(), nil), 409, "KANRI-0004")
@@ -137,11 +134,11 @@ func checkClose(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
 	if closed["status"] != "closed" || closed["purge_after"] == nil {
 		t.Fatalf("closed tenant = %v", closed)
 	}
-	requested := h.readOneFact("tenant.close_requested")
+	requested := h.readOperatorFact(id, "tenant.close_requested")
 	checkOperator(t, requested, ana.name, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended", MFA: true})
-	approved := h.readOneFact("tenant.closed")
-	if approved.tenantID != id || approved.fact.Details["requested_by"] != ana.subject {
-		t.Fatalf("closed fact = %+v in trail %s", approved.fact, approved.tenantID)
+	approved := h.readOperatorFact(id, "tenant.closed")
+	if approved.fact.Details["requested_by"] != ana.subject {
+		t.Fatalf("closed fact = %+v in trail %s", approved.fact, id)
 	}
 	checkOperator(t, approved, bruno.name, auditfact.Operator{ID: bruno.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended",
 		MFA: true, ApprovedBy: bruno.subject})
@@ -166,7 +163,7 @@ func checkRemoval(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID)
 		_, ok := reg.Lookup(id)
 		return !ok
 	})
-	removed := h.readOneFact("tenant.removed")
+	removed := h.readFact(id, "tenant.removed")
 	if removed.tenantID != id || removed.fact.Operator != nil || removed.fact.ActorLabel != "" ||
 		removed.headers[cloudevent.HeaderActorID] != "kanri" || removed.headers[cloudevent.HeaderActorType] != cloudevent.ActorSystem {
 		t.Fatalf("removed fact = %+v %v in trail %s", removed.fact, removed.headers, removed.tenantID)
@@ -206,16 +203,6 @@ func TestOnlyOperatorsManageTenantsAndCustomersReadTheirOwn(t *testing.T) {
 	if list := page["tenants"].([]any); len(list) != 1 || page["next"] != nil {
 		t.Fatalf("page = %v", page)
 	}
-	file := h.send(ana.token(), "GET", "/kanri/v1/tenants/"+id.String()+"/registry-file", "", nil)
-	h.expect(file, 200, "")
-	path := filepath.Join(t.TempDir(), "tenants.json")
-	if err := os.WriteFile(path, file.raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	records, err := registry.ReadFile(path)
-	if err != nil || len(records) != 1 || records[0].TenantID != id {
-		t.Fatalf("registry file = %s %v", file.raw, err)
-	}
 	h.checkDeclaredCodes()
 }
 
@@ -229,14 +216,14 @@ func TestIdempotencyKeyReplaysAndRefusesAnotherBody(t *testing.T) {
 	if first.body["id"] != again.body["id"] {
 		t.Fatalf("replay created another tenant: %v and %v", first.body["id"], again.body["id"])
 	}
-	if n := h.countRows(`SELECT count(*) FROM tenants`); n != 1 {
+	if n := h.countRows(`SELECT count(*) FROM tenants WHERE kind <> 'platform'`); n != 1 {
 		t.Fatalf("tenants = %d, want 1", n)
 	}
-	if n := h.countRows(`SELECT count(*) FROM outbox WHERE aggregate_type = 'tenant'`); n != 1 {
+	if n := h.countRows(`SELECT count(*) FROM outbox WHERE aggregate_type = 'tenant' AND aggregate_id <> '` + platformTenant.String() + `'`); n != 1 {
 		t.Fatalf("tenant events = %d, want 1", n)
 	}
-	if n := h.countRows(`SELECT count(*) FROM outbox WHERE topic = 'kanri.audit.v1' AND convert_from(payload, 'UTF8')::jsonb->>'action' = 'tenant.created'`); n != 1 {
-		t.Fatalf("tenant.created facts = %d, want 1", n)
+	if n := h.countRows(`SELECT count(*) FROM outbox WHERE topic = 'kanri.audit.v1' AND convert_from(payload, 'UTF8')::jsonb->>'action' = 'tenant.created' AND convert_from(payload, 'UTF8')::jsonb->>'operator' IS NOT NULL`); n != 2 {
+		t.Fatalf("tenant.created facts = %d, want one per trail", n)
 	}
 	body["name"] = "Twice"
 	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", key, body), 422, "KUMI-0008")

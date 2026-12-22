@@ -5,6 +5,8 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -52,13 +54,31 @@ WHERE topic = $1 AND convert_from(payload, 'UTF8')::jsonb->>'action' = $2 ORDER 
 	return out
 }
 
-func (h *harness) readOneFact(action string) recordedFact {
+// readFact reads the only fact of an action in one trail.
+func (h *harness) readFact(trail ids.UUID, action string) recordedFact {
 	h.t.Helper()
 	facts := h.readFacts(action)
+	facts = slices.DeleteFunc(facts, func(f recordedFact) bool { return f.tenantID != trail })
 	if len(facts) != 1 {
-		h.t.Fatalf("%s facts = %d, want 1", action, len(facts))
+		h.t.Fatalf("%s facts in trail %s = %d, want 1", action, trail, len(facts))
 	}
 	return facts[0]
+}
+
+// readOperatorFact checks that the act of an operator is in the trail of the tenant and in the platform's, the same but
+// for the id, and answers the one of the tenant.
+func (h *harness) readOperatorFact(id ids.UUID, action string) recordedFact {
+	h.t.Helper()
+	own, platform := h.readFact(id, action), h.readFact(platformTenant, action)
+	if own.id == platform.id || own.fact.ID == platform.fact.ID {
+		h.t.Fatalf("%s has the same id in both trails", action)
+	}
+	copied := platform.fact
+	copied.ID = own.fact.ID
+	if !reflect.DeepEqual(copied, own.fact) || own.fact.Operator == nil {
+		h.t.Fatalf("%s: trail of the tenant has %+v, platform's has %+v", action, own.fact, platform.fact)
+	}
+	return own
 }
 
 // findPublishedFact reads kanri.audit.v1 from the start until the record of the fact, published by the relay.
@@ -97,10 +117,10 @@ func checkOperator(t *testing.T, f recordedFact, label string, want auditfact.Op
 	}
 }
 
-// TestOperatorActionGoesToTheTargetTenantTrail: a Kumi operator suspending a customer tenant leaves one
-// kanri.audit.recorded.v1 fact in that tenant's trail, with the operator block and the actor headers, and the relay
+// TestOperatorActionGoesToBothTrails: a Kumi operator suspending a customer tenant leaves one
+// kanri.audit.recorded.v1 fact in that tenant's trail and one in the platform's, with the operator block and the actor headers, and the relay
 // publishes it to kanri.audit.v1.
-func TestOperatorActionGoesToTheTargetTenantTrail(t *testing.T) {
+func TestOperatorActionGoesToBothTrails(t *testing.T) {
 	h := newHarness(t)
 	h.createStarterPlan()
 	id := h.createTenant("Audited")
@@ -108,7 +128,7 @@ func TestOperatorActionGoesToTheTargetTenantTrail(t *testing.T) {
 	path := "/kanri/v1/tenants/" + id.String()
 	h.expect(h.send(ana.token(), "POST", path+"/suspend", newKey(), map[string]any{"reason": "payment", "note": "invoice 42"}), 200, "")
 
-	f := h.readOneFact("tenant.suspended")
+	f := h.readOperatorFact(id, "tenant.suspended")
 	switch {
 	case f.tenantID != id, f.typ != "kanri.audit.recorded.v1":
 		t.Fatalf("fact in trail %s with type %s, want %s kanri.audit.recorded.v1", f.tenantID, f.typ, id)
@@ -120,6 +140,9 @@ func TestOperatorActionGoesToTheTargetTenantTrail(t *testing.T) {
 	checkOperator(t, f, ana.name, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "payment", MFA: true})
 
 	h.publish()
+	if copied := h.findPublishedFact(h.readFact(platformTenant, "tenant.suspended").id); kafkatest.ReadHeader(copied, cloudevent.HeaderTenantID) != platformTenant.String() {
+		t.Fatalf("headers in the platform trail = %v", kafkatest.ReadHeaders(copied))
+	}
 	record := h.findPublishedFact(f.id)
 	if got := kafkatest.ReadHeader(record, cloudevent.HeaderTenantID); got != id.String() {
 		t.Fatalf("published in trail %s, want %s", got, id)
@@ -148,7 +171,7 @@ func TestPlanChangesGoToThePlatformTrail(t *testing.T) {
 	h := newHarness(t)
 	h.createStarterPlan()
 	for _, action := range []string{"plan.created", "plan.version_created"} {
-		f := h.readOneFact(action)
+		f := h.readFact(platformTenant, action)
 		if f.tenantID != platformTenant || f.fact.TargetType != "plan" || f.fact.TargetID != "starter" || f.fact.Operator != nil {
 			t.Fatalf("%s fact = %+v in trail %s", action, f.fact, f.tenantID)
 		}

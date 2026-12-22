@@ -62,7 +62,7 @@ func TestCheckpointDigestMatchesWhatProductsRead(t *testing.T) {
 		t.Fatal("no checkpoint in the topic")
 	}
 	last := checkpoints[len(checkpoints)-1]
-	if last.Tenants != 2 || !reg.Matches(last) {
+	if last.Tenants != 3 || !reg.Matches(last) {
 		count, digest := reg.ReadDigest()
 		t.Fatalf("checkpoint %+v, registry has %d tenants digest %s", last, count, registry.FormatDigest(digest))
 	}
@@ -99,8 +99,8 @@ func TestTopicAuditRepublishesAfterTheTopicIsLost(t *testing.T) {
 	h.eventually("topic created again", func() bool { return h.topic.EnsureTopic(h.ctx) == nil })
 
 	out, err = h.worker.Audit.Execute(h.ctx)
-	if err != nil || out.Republished != 2 {
-		t.Fatalf("audit after the loss = %+v %v, want 2 republished", out, err)
+	if err != nil || out.Republished != 3 {
+		t.Fatalf("audit after the loss = %+v %v, want 3 republished with the platform", out, err)
 	}
 	h.publish()
 	reg := h.startFeed()
@@ -112,8 +112,8 @@ func TestTopicAuditRepublishesAfterTheTopicIsLost(t *testing.T) {
 	}
 
 	h.expect(h.send(ana.token(), "POST", "/kanri/v1/registry/republish", newKey(), nil), 200, "")
-	if n := h.countRows(`SELECT count(*) FROM outbox WHERE event_type = 'kanri.tenant.republished.v1'`); n != 4 {
-		t.Fatalf("republished events = %d, want 4", n)
+	if n := h.countRows(`SELECT count(*) FROM outbox WHERE event_type = 'kanri.tenant.republished.v1'`); n != 6 {
+		t.Fatalf("republished events = %d, want 6", n)
 	}
 	h.checkDeclaredCodes()
 }
@@ -148,27 +148,40 @@ func TestAuditTombstonesARemovedTenantStillInTheTopic(t *testing.T) {
 	}
 }
 
-// TestQuarantinedEventDoesNotHoldTheCheckpoint: a message the relay gave up on stays out of the digest, which still
-// matches the topic, and the heartbeat keeps going.
-func TestQuarantinedEventDoesNotHoldTheCheckpoint(t *testing.T) {
+// TestAQuarantinedActivationIsCorrected: the relay gives up on the record that activates a tenant. The heartbeat stops,
+// so no product trusts a topic that says less than the database, until the audit publishes the tenant again.
+func TestAQuarantinedActivationIsCorrected(t *testing.T) {
 	h := newHarness(t)
 	h.createStarterPlan()
-	a := h.createTenant("A")
+	id := h.createTenant("A")
 	h.publish()
+	reg := h.startFeed()
+	h.waitForStatus(reg, id, "provisioning")
 	before := len(h.readCheckpoints())
 
-	b := h.createTenant("B")
-	if _, err := h.pool.Exec(h.ctx, `UPDATE outbox SET attempts = 20, last_error = 'broker refused' WHERE published_at IS NULL`); err != nil {
+	h.reconcile()
+	if _, err := h.pool.Exec(h.ctx, `UPDATE outbox SET attempts = 20, last_error = 'broker refused' WHERE published_at IS NULL AND topic <> $1`, auditTopic); err != nil {
 		t.Fatal(err)
 	}
 	h.publish()
-	checkpoints := h.readCheckpoints()
-	if len(checkpoints) != before+1 || checkpoints[len(checkpoints)-1].Tenants != 1 {
-		t.Fatalf("checkpoints = %+v, want one more with only tenant A", checkpoints)
+	if n := len(h.readCheckpoints()); n != before {
+		t.Fatalf("checkpoints = %d, want %d: the topic is behind the database", n, before)
 	}
-	reg := h.startFeed()
-	h.waitForStatus(reg, a, "provisioning")
-	if _, ok := reg.Lookup(b); ok || !reg.Matches(checkpoints[len(checkpoints)-1]) {
-		t.Fatalf("registry has B %v, or does not match the checkpoint", ok)
+	if rec, _ := reg.Lookup(id); string(rec.Status) != "provisioning" {
+		t.Fatalf("record = %+v", rec)
+	}
+
+	out, err := h.worker.Audit.Execute(h.ctx)
+	if err != nil || out.Republished != 1 {
+		t.Fatalf("audit = %+v %v, want the quarantined tenant", out, err)
+	}
+	if out, err = h.worker.Audit.Execute(h.ctx); err != nil || out.Republished != 0 {
+		t.Fatalf("audit with the event queued = %+v %v", out, err)
+	}
+	h.publish()
+	h.waitForStatus(reg, id, "active")
+	checkpoints := h.readCheckpoints()
+	if len(checkpoints) != before+1 || !reg.Matches(checkpoints[len(checkpoints)-1]) {
+		t.Fatalf("checkpoints = %+v, want one more that matches", checkpoints)
 	}
 }

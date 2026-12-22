@@ -28,6 +28,7 @@ import (
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-license/go/license/licensetest"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
 	"github.com/kumi-blocks/libs/kumi-testkit/go/authtest"
@@ -48,7 +49,7 @@ var (
 	harnessSeq     atomic.Int64
 	nonWord        = regexp.MustCompile(`[^a-z0-9]+`)
 	allScopes      = []string{"kanri:tenants:read", "kanri:tenants:write", "kanri:tenants:lifecycle", "kanri:registry:write",
-		"kanri:licenses:read", "kanri:plans:read", "kanri:plans:write"}
+		"kanri:licenses:read", "kanri:licenses:issue", "kanri:plans:read", "kanri:plans:write"}
 )
 
 type harness struct {
@@ -64,6 +65,7 @@ type harness struct {
 	name     string
 	producer *kgo.Client
 	kagi     *fakeKagi
+	issuer   *licensetest.Issuer
 }
 
 func newHarness(t *testing.T) *harness {
@@ -93,9 +95,12 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(pool.Close)
 
 	h := &harness{t: t, ctx: ctx, clock: clock.NewFake(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)), pool: pool,
-		name: fmt.Sprintf("kanri.tenant.v1.%s", strings.ReplaceAll(name, "_", "-")), kagi: startFakeKagi(t)}
+		name: fmt.Sprintf("kanri.tenant.v1.%s", strings.ReplaceAll(name, "_", "-")), kagi: startFakeKagi(t), issuer: licensetest.NewIssuer(t)}
 	logger := slog.New(slog.DiscardHandler)
-	h.modules = bootstrap.NewModules(pgtx.New(pool), h.name, platformTenant, h.clock, logger)
+	h.modules = bootstrap.NewModules(pgtx.New(pool), h.name, platformTenant, h.issuer.BuildVerifier(t), h.clock, logger)
+	if err = h.modules.EnsurePlatformTenant(ctx, platformTenant); err != nil {
+		t.Fatal(err)
+	}
 
 	h.recorder = apierr.NewRecorder()
 	verifier, err := auth.NewVerifier(auth.NewStaticKeySet(authtest.Default().ToJWK(), operatorKey().jwk), authtest.IssuerURL,
@@ -158,6 +163,20 @@ var operatorKey = sync.OnceValue(func() signingKey {
 })
 
 func (o operator) token() string {
+	return o.signToken(allScopes)
+}
+
+// signOperatorToken is ana with other scopes than the ones of an operator.
+func signOperatorToken(scopes []string) string {
+	return ana.signToken(scopes)
+}
+
+func customerScopes(id ids.UUID, scopes ...string) string {
+	return authtest.Default().SignToken(authtest.Token{TenantID: id, Subject: "customer-admin", Scopes: scopes, AuthMethods: []string{"pwd", "mfa"},
+		AuthTime: time.Now()})
+}
+
+func (o operator) signToken(scopes []string) string {
 	amr := []string{"pwd"}
 	if o.mfa {
 		amr = append(amr, "mfa")
@@ -165,7 +184,7 @@ func (o operator) token() string {
 	now := time.Now()
 	claims := map[string]any{
 		"iss": authtest.IssuerURL, "aud": authtest.Audience, "sub": o.subject, "client_id": "console", "iat": now.Unix(),
-		"exp": now.Add(time.Hour).Unix(), "scope": strings.Join(allScopes, " "), "tid": platformTenant.String(), "amr": amr, "name": o.name,
+		"exp": now.Add(time.Hour).Unix(), "scope": strings.Join(scopes, " "), "tid": platformTenant.String(), "amr": amr, "name": o.name, "auth_time": now.Unix(),
 	}
 	key := operatorKey()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: key.private, KeyID: key.jwk.KeyID}},
@@ -184,7 +203,20 @@ func customerToken(id ids.UUID, scopes ...string) string {
 	return authtest.Default().SignToken(authtest.Token{TenantID: id, Subject: "customer-user", Scopes: scopes})
 }
 
+// customerAdmin is a person of a customer with the scopes of the customer and a recent second factor.
+func customerAdmin(id ids.UUID) string {
+	return authtest.Default().SignToken(authtest.Token{TenantID: id, Subject: "customer-admin", Name: "Customer Admin",
+		Scopes:      []string{"kanri:tenant:read", "kanri:tenant_licenses:read", "kanri:extensions:write"},
+		AuthMethods: []string{"pwd", "mfa"}, AuthTime: time.Now()})
+}
+
+// appToken is an app of a tenant, which never has a second factor.
+func appToken(id ids.UUID, scopes ...string) string {
+	return authtest.Default().SignToken(authtest.Token{TenantID: id, Subject: "robot", ClientID: "robot", Scopes: scopes})
+}
+
 type response struct {
+	header http.Header
 	status int
 	body   map[string]any
 	raw    []byte
@@ -212,7 +244,7 @@ func (h *harness) send(token, method, path, key string, body any) response {
 	}
 	rec := httptest.NewRecorder()
 	h.router.ServeHTTP(rec, req)
-	out := response{status: rec.Code, raw: rec.Body.Bytes()}
+	out := response{header: rec.Header(), status: rec.Code, raw: rec.Body.Bytes()}
 	_ = json.Unmarshal(out.raw, &out.body)
 	return out
 }
@@ -249,6 +281,22 @@ func (h *harness) createTenant(name string) ids.UUID {
 func (h *harness) getTenant(id ids.UUID) map[string]any {
 	h.t.Helper()
 	return h.expect(h.send(ana.token(), "GET", "/kanri/v1/tenants/"+id.String(), "", nil), 200, "").body
+}
+
+// createActive creates a tenant of a kind on the starter plan and lets Kagi activate it.
+func (h *harness) createActive(name, kind string) ids.UUID {
+	h.t.Helper()
+	body := map[string]any{"name": name, "kind": kind, "plan_id": "starter", "plan_version": 1}
+	if kind == "byoc" {
+		body["contract_ends_on"] = "2027-06-30"
+	}
+	r := h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants", newKey(), body), 201, "")
+	h.reconcile()
+	id := mustParse(r.body["id"].(string))
+	if got := h.getTenant(id); got["status"] != "active" || got["kind"] != kind {
+		h.t.Fatalf("tenant = %v", got)
+	}
+	return id
 }
 
 // publish is one tick of the publication loop, a minute later: the outbox, the removals due and the heartbeat.
