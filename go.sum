@@ -75,12 +75,12 @@ github.com/jackc/puddle/v2 v2.2.3 h1:f8HoREISb3l5eO9coPgK7U3hKLhWGokOFVcThl5jrao
 github.com/jackc/puddle/v2 v2.2.3/go.mod h1:vriiEXHvEE654aYKXXjOvZM39qJ0q+azkZFrfEOc3H4=
 github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
-github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47 h1:NAVIKGCq1kyjJttX5WvgwVUXuA86MmhqBAU14tM9BsE=
-github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47/go.mod h1:U/rIPeQq+LgmhkZfe8Tpbq0u+s9rWTx215K5uo4SmGE=
+github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222154310-39179b4825da h1:PdbceU/D9Q4yhQPBo6OT5kbJWp38C3i+QEMqFrU6N6w=
+github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222154310-39179b4825da/go.mod h1:U/rIPeQq+LgmhkZfe8Tpbq0u+s9rWTx215K5uo4SmGE=
 github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47 h1:rxbJKh0QRRck4hhygjAFO+En7THpbuKc9OwYEtOoI8g=
 github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47/go.mod h1:EMtsFnn41MhlnZ6QMo1aAhXIapzSMagT+YGAJbFvzxU=
-github.com/kumi-blocks/libs/kumi-events/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47 h1:nDPpWZB12ClytXRCyCT4aSkyeV/YgsnYUiEyQfiWb/U=
-github.com/kumi-blocks/libs/kumi-events/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47/go.mod h1:DR0dcD3RIdW8xMEylW8LbwhCx+8EQHbcVlK3Or5/AZs=
+github.com/kumi-blocks/libs/kumi-events/go v0.1.0-snapshot.1.0.20261222154310-39179b4825da h1:lcIkSU9aK0l1qO1BvYS61T/s5UOEJZX4j/Ggnbm7WG4=
+github.com/kumi-blocks/libs/kumi-events/go v0.1.0-snapshot.1.0.20261222154310-39179b4825da/go.mod h1:DR0dcD3RIdW8xMEylW8LbwhCx+8EQHbcVlK3Or5/AZs=
 github.com/kumi-blocks/libs/kumi-keys/go v0.1.0-snapshot.1 h1:nnyZWS7QhTHFo7XODVuxXlMEQL776lPFqGKtmyaFuZA=
 github.com/kumi-blocks/libs/kumi-keys/go v0.1.0-snapshot.1/go.mod h1:Ys2g142qbaN/Finh5eTJJZw2B8iXFpiOzd4FELErXY8=
 github.com/kumi-blocks/libs/kumi-license/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47 h1:13c+v5IIFo8k1aXt3DZOYSczEZJJ7mO4i3FdKsZVtxA=
