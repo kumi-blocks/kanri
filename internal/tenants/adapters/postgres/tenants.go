@@ -287,20 +287,16 @@ WHERE identity_desired_version > identity_applied_version AND removed_at IS NULL
 	return pending, now.Sub(*oldest), nil
 }
 
-// ResolveTenant is the kumi-auth resolver of Kanri: the platform tenant and every tenant Kanri knows.
+// Resolver is the kumi-auth resolver of Kanri: every tenant it knows, the platform one included.
 type Resolver struct {
-	store    *Store
-	platform ids.UUID
+	store *Store
 }
 
-func NewResolver(store *Store, platform ids.UUID) *Resolver {
-	return &Resolver{store: store, platform: platform}
+func NewResolver(store *Store) *Resolver {
+	return &Resolver{store: store}
 }
 
 func (r *Resolver) Resolve(ctx context.Context, id ids.UUID) (tenancy.Tenant, error) {
-	if id == r.platform {
-		return tenancy.Tenant{ID: id}, nil
-	}
 	if _, err := r.store.GetTenant(ctx, id); err != nil {
 		if errs.HasCode(err, domain.ErrTenantNotFound) {
 			return tenancy.Tenant{}, errs.New(errs.TenantNotResolved, "unknown tenant")

@@ -11,8 +11,8 @@ import (
 func TestTheTrailsOfAnAct(t *testing.T) {
 	platform, customer := ids.NewV7(), ids.NewV7()
 	log := Log{Platform: platform}
-	operator := Actor{Subject: "op-ana", ClientID: "console", TenantID: platform, Name: "Ana", MFA: true}
-	person := Actor{Subject: "user-1", ClientID: "console", TenantID: customer, Name: "Customer"}
+	operator := Actor{Subject: "op-ana", ClientID: "console", TenantID: platform, Caller: auth.CallerOperator, Name: "Ana", MFA: true}
+	person := Actor{Subject: "user-1", ClientID: "console", TenantID: customer, Caller: auth.CallerPerson, Name: "Customer"}
 	both := []ids.UUID{customer, platform}
 	const clientIP = "203.0.113.9"
 	ctx := auth.WithClientIP(t.Context(), clientIP)

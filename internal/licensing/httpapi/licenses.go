@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
@@ -29,7 +30,6 @@ const (
 )
 
 type Handlers struct {
-	Caller          httpkit.Caller
 	RegisterLicense *command.RegisterLicense
 	CancelLicense   *command.CancelLicense
 	DownloadPackage *command.DownloadPackage
@@ -174,14 +174,16 @@ var (
 	pageLicenses      = httpkit.PageLabel{EN: "Licenses", PT: "Licenças"}
 )
 
-// ListScopes is every scope the license operations require. Only the customer's own read is not for the platform tenant.
+// ListScopes is every scope the license operations require: an operator keeps the licenses of the customers, and each
+// customer reads its own (ADR 42).
 func ListScopes() []httpkit.ScopeDeclaration {
 	return []httpkit.ScopeDeclaration{
 		{Name: ScopeRead, Description: "Read the licenses of every tenant and download their drafts and packages", Label: pageLicenses,
-			Marks: []string{httpkit.MarkPlatformOnly}},
+			Callers: httpkit.OperatorCallers, Tenant: auth.ReachCustomers},
 		{Name: ScopeIssue, Description: "Register and cancel licenses", Label: pageLicenses,
-			Marks: []string{httpkit.MarkPlatformOnly, httpkit.MarkFreshMFA}},
-		{Name: ScopeOwnRead, Description: "Read and download the licenses of your own tenant", Label: pageLicenses},
+			Callers: httpkit.OperatorCallers, Tenant: auth.ReachCustomers, Marks: httpkit.FreshMFA},
+		{Name: ScopeOwnRead, Description: "Read and download the licenses of your own tenant", Label: pageLicenses,
+			Callers: httpkit.CustomerCallers, Tenant: auth.ReachOwn},
 	}
 }
 
@@ -203,19 +205,19 @@ func (h Handlers) registerOperator(api huma.API) {
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "listLicenses", Method: http.MethodGet, Path: "/v1/licenses", Tags: tags, Summary: "List the licenses about to expire",
 		Description: "Answers the current licenses of every tenant that is not closed, by expiry. A superseded or cancelled one is not listed.",
-	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired), h.listExpiring)
+	}, ScopeRead, "query")), h.listExpiring)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "listTenantLicenses", Method: http.MethodGet, Path: "/v1/tenants/{tenant_id}/licenses", Tags: tags,
 		Summary: "List the licenses of a tenant", Description: "Answers every license of the tenant, newest first.",
-	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired, tenants.ErrTenantNotFound, errs.InvalidField), h.listTenantLicenses)
+	}, ScopeRead, "query"), tenants.ErrTenantNotFound, errs.InvalidField), h.listTenantLicenses)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(declareArchive(huma.Operation{
 		OperationID: "getLicenseDraft", Method: http.MethodGet, Path: "/v1/tenants/{tenant_id}/licenses/draft", Tags: tags,
 		Summary: "Get a license to sign offline",
 		Description: "Answers a zip with claims.json and, for a byoc tenant, tenants.json, made from the contract. The kumi-license CLI signs it. " +
 			"Any change of the contract or of the state of the tenant makes the draft useless.",
-	}, "The draft"), ScopeRead, "query"), httpkit.ErrPlatformTenantRequired, tenants.ErrTenantNotFound, tenants.ErrTenantKindNotSupported,
+	}, "The draft"), ScopeRead, "query"), tenants.ErrTenantNotFound, tenants.ErrTenantKindNotSupported,
 		tenants.ErrInvalidTransition, domain.ErrContractMismatch, errs.InvalidField), h.readDraft)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
@@ -223,7 +225,7 @@ func (h Handlers) registerOperator(api huma.API) {
 		Summary: "Register a signed license", DefaultStatus: http.StatusCreated,
 		Description: "Verifies the token, makes the claims and the tenants.json again from the contract and refuses a token that says anything else. " +
 			"The license the tenant had becomes superseded. Needs multi-factor authentication in the last 10 minutes, and refuses apps.",
-	}, ScopeIssue, "write"), append([]errs.Definition{httpkit.ErrPlatformTenantRequired, tenants.ErrTenantNotFound, tenants.ErrTenantKindNotSupported,
+	}, ScopeIssue, "write"), append([]errs.Definition{tenants.ErrTenantNotFound, tenants.ErrTenantKindNotSupported,
 		tenants.ErrInvalidTransition, domain.ErrContractMismatch, domain.ErrTokenRejected, errs.Conflict, errs.InvalidField},
 		idempotencyErrors...)...), h.registerLicense)
 
@@ -232,7 +234,7 @@ func (h Handlers) registerOperator(api huma.API) {
 		Summary: "Cancel a license",
 		Description: "Blocks the download and marks the history. The file already installed works until it expires: there is no revocation offline. " +
 			"Needs multi-factor authentication in the last 10 minutes, and refuses apps.",
-	}, ScopeIssue, "write"), append([]errs.Definition{httpkit.ErrPlatformTenantRequired, tenants.ErrTenantNotFound, domain.ErrLicenseNotFound,
+	}, ScopeIssue, "write"), append([]errs.Definition{tenants.ErrTenantNotFound, domain.ErrLicenseNotFound,
 		domain.ErrLicenseNotAvailable, errs.InvalidField}, idempotencyErrors...)...), h.cancelLicense)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(declareArchive(huma.Operation{
@@ -240,7 +242,7 @@ func (h Handlers) registerOperator(api huma.API) {
 		Summary: "Download the package of a license",
 		Description: "Answers a zip with license.jwt and, for a byoc tenant, tenants.json, as they were registered. " +
 			"The two files are installed together. The download goes to the trails.",
-	}, "The package"), ScopeRead, "query"), httpkit.ErrPlatformTenantRequired, domain.ErrLicenseNotFound, domain.ErrLicenseNotAvailable,
+	}, "The package"), ScopeRead, "query"), domain.ErrLicenseNotFound, domain.ErrLicenseNotAvailable,
 		errs.InvalidField), h.readPackage)
 }
 
@@ -249,21 +251,18 @@ func (h Handlers) registerCustomer(api huma.API) {
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "listOwnLicenses", Method: http.MethodGet, Path: "/v1/tenant/licenses", Tags: tags, Summary: "List your licenses",
 		Description: "Answers every license of the tenant of the token, newest first. A tenant of our SaaS has none.",
-	}, ScopeOwnRead, "query"), httpkit.ErrCustomerTokenRequired, tenants.ErrTenantNotFound), h.listOwnLicenses)
+	}, ScopeOwnRead, "query"), tenants.ErrTenantNotFound), h.listOwnLicenses)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(declareArchive(huma.Operation{
 		OperationID: "getOwnLicensePackage", Method: http.MethodGet, Path: "/v1/tenant/licenses/{license_id}/package", Tags: tags,
 		Summary: "Download the package of your license",
 		Description: "Answers a zip with license.jwt and tenants.json. Install the two files together. " +
 			"The license of another tenant is not found. The download goes to the trails.",
-	}, "The package"), ScopeOwnRead, "query"), httpkit.ErrCustomerTokenRequired, domain.ErrLicenseNotFound, domain.ErrLicenseNotAvailable,
+	}, "The package"), ScopeOwnRead, "query"), domain.ErrLicenseNotFound, domain.ErrLicenseNotAvailable,
 		errs.InvalidField), h.readOwnPackage)
 }
 
 func (h Handlers) listExpiring(ctx context.Context, in *ListExpiringInput) (*ListLicensesOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
 	views, err := h.Licenses.ListExpiring(ctx, in.Days)
 	if err != nil {
 		return nil, err
@@ -274,9 +273,6 @@ func (h Handlers) listExpiring(ctx context.Context, in *ListExpiringInput) (*Lis
 }
 
 func (h Handlers) listTenantLicenses(ctx context.Context, in *TenantPathInput) (*ListLicensesOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
 	tenantID, err := parseID("tenant_id", in.TenantID)
 	if err != nil {
 		return nil, err
@@ -291,9 +287,6 @@ func (h Handlers) listTenantLicenses(ctx context.Context, in *TenantPathInput) (
 }
 
 func (h Handlers) readDraft(ctx context.Context, in *TenantPathInput) (*ArchiveOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
 	tenantID, err := parseID("tenant_id", in.TenantID)
 	if err != nil {
 		return nil, err
@@ -306,7 +299,7 @@ func (h Handlers) readDraft(ctx context.Context, in *TenantPathInput) (*ArchiveO
 }
 
 func (h Handlers) registerLicense(ctx context.Context, in *RegisterInput) (*LicenseOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +320,7 @@ func (h Handlers) registerLicense(ctx context.Context, in *RegisterInput) (*Lice
 }
 
 func (h Handlers) cancelLicense(ctx context.Context, in *CancelInput) (*LicenseOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +341,7 @@ func (h Handlers) cancelLicense(ctx context.Context, in *CancelInput) (*LicenseO
 }
 
 func (h Handlers) readPackage(ctx context.Context, in *LicensePathInput) (*ArchiveOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +353,7 @@ func (h Handlers) readPackage(ctx context.Context, in *LicensePathInput) (*Archi
 }
 
 func (h Handlers) listOwnLicenses(ctx context.Context, _ *struct{}) (*ListOwnLicensesOutput, error) {
-	actor, err := h.Caller.RequireCustomer(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +367,7 @@ func (h Handlers) listOwnLicenses(ctx context.Context, _ *struct{}) (*ListOwnLic
 }
 
 func (h Handlers) readOwnPackage(ctx context.Context, in *OwnLicensePathInput) (*ArchiveOutput, error) {
-	actor, err := h.Caller.RequireCustomer(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}

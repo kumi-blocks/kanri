@@ -46,12 +46,12 @@ func (h Handlers) registerExtensions(api huma.API) {
 		Summary: "Turn an extension on or off",
 		Description: "Changes an extension of the tenant of the token, 2 minutes from now. Asking for what already holds, or is already on its way, " +
 			"changes nothing. What happens while an extension is off is never recovered. A Kumi operator sees the state and cannot change it. " + freshMFA,
-	}, ScopeExtensions, "write"), append([]errs.Definition{httpkit.ErrCustomerTokenRequired, domain.ErrTenantNotFound, domain.ErrInvalidTransition,
+	}, ScopeExtensions, "write"), append([]errs.Definition{domain.ErrTenantNotFound, domain.ErrInvalidTransition,
 		domain.ErrTenantKindNotSupported, errs.InvalidField}, idempotencyErrors...)...), h.switchExtension)
 }
 
 func (h Handlers) switchExtension(ctx context.Context, in *SwitchExtensionInput) (*ExtensionOutput, error) {
-	actor, err := h.Caller.RequireCustomer(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}

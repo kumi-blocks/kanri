@@ -194,10 +194,10 @@ func TestACustomerNeverReachesTheLicenseOrTheExtensionsOfAnother(t *testing.T) {
 		{"GET", path}, {"GET", path + "/draft"}, {"GET", path + "/" + theirs + "/package"}, {"GET", "/kanri/v1/licenses"},
 		{"GET", "/kanri/v1/tenants/" + victim.String()},
 	} {
-		h.expect(h.send(admin, call.method, call.path, "", nil), 403, "KANRI-0001")
+		h.expect(h.send(admin, call.method, call.path, "", nil), 403, "KUMI-0004")
 	}
-	h.expect(h.send(admin, "POST", path+"/"+theirs+"/cancel", newKey(), map[string]any{"reason": "x"}), 403, "KANRI-0001")
-	h.expect(h.send(admin, "POST", path+"/register", newKey(), map[string]any{"token": "x", "reason": "x"}), 403, "KANRI-0001")
+	h.expect(h.send(admin, "POST", path+"/"+theirs+"/cancel", newKey(), map[string]any{"reason": "x"}), 403, "KUMI-0004")
+	h.expect(h.send(admin, "POST", path+"/register", newKey(), map[string]any{"token": "x", "reason": "x"}), 403, "KUMI-0004")
 	if list := listLicenses(h.send(ana.token(), "GET", path, "", nil)); len(list) != 1 || list[0]["state"] != "active" {
 		t.Fatalf("licenses of the victim = %v", list)
 	}

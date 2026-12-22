@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 
@@ -23,7 +24,6 @@ const (
 )
 
 type Handlers struct {
-	Caller            httpkit.Caller
 	CreatePlan        *command.CreatePlan
 	CreatePlanVersion *command.CreatePlanVersion
 	Plans             *query.Plans
@@ -109,20 +109,21 @@ var idempotencyErrors = []errs.Definition{errs.IdempotencyKeyRequired, errs.Idem
 
 var pagePlans = httpkit.PageLabel{EN: "Plans", PT: "Planos"}
 
-// ListScopes is every scope the plan operations require; plans are managed only from the platform tenant (ADR 32), and
-// written only by a person with a recent second factor (ADR 40).
+// ListScopes is every scope the plan operations require: plans belong to the installation, so only an operator reads and
+// writes them (ADR 42), and writes them with a recent second factor (ADR 40).
 func ListScopes() []httpkit.ScopeDeclaration {
 	return []httpkit.ScopeDeclaration{
-		{Name: ScopeRead, Description: "Read plans and their versions", Label: pagePlans, Marks: []string{httpkit.MarkPlatformOnly}},
+		{Name: ScopeRead, Description: "Read plans and their versions", Label: pagePlans,
+			Callers: httpkit.OperatorCallers, Tenant: auth.ReachInstallation},
 		{Name: ScopeWrite, Description: "Create plans and their versions", Label: pagePlans,
-			Marks: []string{httpkit.MarkPlatformOnly, httpkit.MarkFreshMFA}},
+			Callers: httpkit.OperatorCallers, Tenant: auth.ReachInstallation, Marks: httpkit.FreshMFA},
 	}
 }
 
 // Register adds the plan operations to api.
 func (h Handlers) Register(api huma.API) {
 	httpkit.DeclareScopes(api, ListScopes()...)
-	writeErrors := append([]errs.Definition{httpkit.ErrPlatformTenantRequired, errs.InvalidField}, idempotencyErrors...)
+	writeErrors := append([]errs.Definition{errs.InvalidField}, idempotencyErrors...)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "createPlan", Method: http.MethodPost, Path: "/v1/plans", Tags: []string{"Plans"},
@@ -138,23 +139,20 @@ func (h Handlers) Register(api huma.API) {
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "getCatalog", Method: http.MethodGet, Path: "/v1/catalog", Tags: []string{"Plans"},
 		Summary: "Get what a plan can list", Description: "Answers the products Kumi sells and the extensions, the names a plan version accepts.",
-	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired), h.readCatalog)
+	}, ScopeRead, "query")), h.readCatalog)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "listPlans", Method: http.MethodGet, Path: "/v1/plans", Tags: []string{"Plans"},
 		Summary: "List plans", Description: "Answers every plan.",
-	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired), h.listPlans)
+	}, ScopeRead, "query")), h.listPlans)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "getPlan", Method: http.MethodGet, Path: "/v1/plans/{plan_id}", Tags: []string{"Plans"},
 		Summary: "Get a plan", Description: "Answers the plan and every version of it.",
-	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired, domain.ErrPlanNotFound), h.readPlan)
+	}, ScopeRead, "query"), domain.ErrPlanNotFound), h.readPlan)
 }
 
 func (h Handlers) readCatalog(ctx context.Context, _ *struct{}) (*CatalogOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
 	out := &CatalogOutput{}
 	out.Body.Products = toCatalogItems(domain.SoldProducts)
 	out.Body.Extensions = toCatalogItems(domain.Extensions)
@@ -170,7 +168,7 @@ func toCatalogItems(names []string) []CatalogItem {
 }
 
 func (h Handlers) createPlan(ctx context.Context, in *CreatePlanInput) (*PlanOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +184,7 @@ func (h Handlers) createPlan(ctx context.Context, in *CreatePlanInput) (*PlanOut
 }
 
 func (h Handlers) createPlanVersion(ctx context.Context, in *CreateVersionInput) (*VersionOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -203,9 +201,6 @@ func (h Handlers) createPlanVersion(ctx context.Context, in *CreateVersionInput)
 }
 
 func (h Handlers) listPlans(ctx context.Context, _ *struct{}) (*ListPlansOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
 	plans, err := h.Plans.ListPlans(ctx)
 	if err != nil {
 		return nil, err
@@ -219,9 +214,6 @@ func (h Handlers) listPlans(ctx context.Context, _ *struct{}) (*ListPlansOutput,
 }
 
 func (h Handlers) readPlan(ctx context.Context, in *PlanPathInput) (*PlanDetailOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
 	p, versions, err := h.Plans.GetPlan(ctx, in.PlanID)
 	if err != nil {
 		return nil, err

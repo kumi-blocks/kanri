@@ -1,5 +1,5 @@
 // Package httpkit is what the HTTP surface of every Kanri module shares: the huma configuration, kumi-auth in front
-// of every route, who may call an operation and the Idempotency-Key of a write.
+// of every route, the actor of an operation and the Idempotency-Key of a write.
 package httpkit
 
 import (
@@ -15,7 +15,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
-	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apidocs"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
@@ -29,14 +28,14 @@ const (
 	SurfaceKey     = "x-kumi-surface"
 	Prefix         = "/kanri"
 
+	docsPath    = Prefix + "/v1/docs"
+	docsPattern = "GET " + docsPath + "/"
+	// jwksPattern is outside the prefix, so the public route of the installation does not reach it.
+	jwksPattern = "GET /.well-known/jwks.json"
+
 	DocsPublic    = "public"
 	DocsProtected = "protected"
 	DocsOff       = "off"
-)
-
-var (
-	ErrPlatformTenantRequired = errs.Define("KANRI-0001", "platform_tenant_required", 403, 7, "Platform tenant required")
-	ErrCustomerTokenRequired  = errs.Define("KANRI-0008", "customer_token_required", 403, 7, "Customer tenant token required")
 )
 
 // Register adds the operations of one module to api.
@@ -91,6 +90,8 @@ func NewOperation(op huma.Operation, scope, surface string) huma.Operation {
 }
 
 type RouterConfig struct {
+	// Installation leaves out, in byoc, the routes on customers (ADR 42).
+	Installation   auth.Installation
 	Verifier       *auth.Verifier
 	Resolver       tenancy.Resolver
 	Logger         *slog.Logger
@@ -98,15 +99,22 @@ type RouterConfig struct {
 	Catalog        []errs.Definition
 	Modules        []Register
 	AccessRecorder auth.AccessRecorder
+	// ClientKeys serves the public keys the Kanri signs in to Kagi with; nil while Kagi is not configured.
+	ClientKeys http.Handler
 }
 
-// authMux puts kumi-auth in front of every route huma registers, with r.Pattern as the route policy key.
+// authMux puts kumi-auth in front of every route huma registers, with r.Pattern as the route policy key, and leaves out
+// the routes this installation does not have.
 type authMux struct {
 	*http.ServeMux
+	isAbsent     func(pattern string) bool
 	authenticate func(http.Handler) http.Handler
 }
 
 func (m authMux) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
+	if m.isAbsent(pattern) {
+		return
+	}
 	m.Handle(pattern, m.authenticate(http.HandlerFunc(handler)))
 }
 
@@ -117,8 +125,11 @@ func NewRouter(cfg RouterConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("export the OpenAPI document: %w", err)
 	}
-	policy, err := auth.NewRoutePolicyFromOpenAPI(spec, SecurityScheme)
+	policy, err := auth.NewInstallationPolicyFromOpenAPI(spec, cfg.Installation, SecurityScheme)
 	if err != nil {
+		return nil, err
+	}
+	if err = policy.AddOpenRoutes(cfg.listOpenRoutes()); err != nil {
 		return nil, err
 	}
 	var opts []auth.MiddlewareOption
@@ -126,7 +137,11 @@ func NewRouter(cfg RouterConfig) (http.Handler, error) {
 		opts = append(opts, auth.WithAccessAudit(cfg.AccessRecorder))
 	}
 	mux := http.NewServeMux()
-	NewAPI(authMux{ServeMux: mux, authenticate: auth.NewMiddleware(cfg.Verifier, policy, cfg.Resolver, cfg.Logger, opts...)}, cfg.Catalog, cfg.Modules...)
+	NewAPI(authMux{ServeMux: mux, isAbsent: policy.IsAbsent, authenticate: auth.NewMiddleware(cfg.Verifier, policy, cfg.Resolver, cfg.Logger, opts...)},
+		cfg.Catalog, cfg.Modules...)
+	if cfg.ClientKeys != nil {
+		mux.Handle(jwksPattern, cfg.ClientKeys)
+	}
 	if cfg.DocsMode == DocsOff {
 		return mux, nil
 	}
@@ -138,10 +153,25 @@ func NewRouter(cfg RouterConfig) (http.Handler, error) {
 	if cfg.DocsMode == DocsProtected {
 		served = requireToken(cfg.Verifier, docs)
 	}
-	if err := apidocs.Mount(mux, Prefix+"/v1/docs", served); err != nil {
+	if err := apidocs.Mount(mux, docsPath, served); err != nil {
 		return nil, err
 	}
 	return mux, nil
+}
+
+// listOpenRoutes are the routes out of the contract, which NewRouter mounts itself.
+func (c RouterConfig) listOpenRoutes() map[string]auth.OpenRoute {
+	routes := map[string]auth.OpenRoute{}
+	if c.ClientKeys != nil {
+		routes[jwksPattern] = auth.OpenRoute{Class: auth.OpenPublic, Reason: "The public keys Kagi verifies the Kanri with."}
+	}
+	switch c.DocsMode {
+	case DocsPublic:
+		routes[docsPattern] = auth.OpenRoute{Class: auth.OpenPublic, Reason: "The public contract, where API_DOCS_MODE opens it."}
+	case DocsProtected:
+		routes[docsPattern] = auth.OpenRoute{Class: auth.OpenToken, Reason: "The public contract, to who has a token."}
+	}
+	return routes
 }
 
 func requireToken(verifier *auth.Verifier, next http.Handler) http.Handler {
@@ -158,41 +188,14 @@ func requireToken(verifier *auth.Verifier, next http.Handler) http.Handler {
 	})
 }
 
-// Caller says who may call: Kumi operators hold a token of the platform tenant, customers one of their own tenant.
-type Caller struct {
-	Platform ids.UUID
-}
-
-func readActor(ctx context.Context) (audit.Actor, error) {
+// ReadActor answers who calls, as the token says; whether it may call is the scope of the route (ADR 42).
+func ReadActor(ctx context.Context) (audit.Actor, error) {
 	claims, ok := auth.FromContext(ctx)
 	if !ok {
 		return audit.Actor{}, errs.New(errs.Unauthenticated, "")
 	}
-	return audit.Actor{Subject: claims.Subject, ClientID: claims.ClientID, TenantID: claims.TenantID, Name: auth.ReadActorLabel(ctx), MFA: claims.HasMFA()}, nil
-}
-
-// RequireOperator answers the actor of a token of the platform tenant, or KANRI-0001.
-func (c Caller) RequireOperator(ctx context.Context) (audit.Actor, error) {
-	actor, err := readActor(ctx)
-	if err != nil {
-		return actor, err
-	}
-	if actor.TenantID != c.Platform {
-		return actor, errs.New(ErrPlatformTenantRequired, "only Kumi operators manage tenants")
-	}
-	return actor, nil
-}
-
-// RequireCustomer answers the actor of a token of a customer tenant, or KANRI-0008.
-func (c Caller) RequireCustomer(ctx context.Context) (audit.Actor, error) {
-	actor, err := readActor(ctx)
-	if err != nil {
-		return actor, err
-	}
-	if actor.TenantID == c.Platform {
-		return actor, errs.New(ErrCustomerTokenRequired, "only a customer reads or changes its own tenant here")
-	}
-	return actor, nil
+	return audit.Actor{Subject: claims.Subject, ClientID: claims.ClientID, TenantID: claims.TenantID, Caller: claims.Caller,
+		Name: auth.ReadActorLabel(ctx), MFA: claims.HasMFA()}, nil
 }
 
 // BuildRequest is the Idempotency-Key of a write: per subject and operation, with the hash of what was sent.

@@ -9,12 +9,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/kumi-blocks/libs/kumi-auth/go/serviceclient"
 )
 
 const (
-	kagiClientID     = "kanri-test"
-	kagiClientSecret = "kanri-test-secret"
-	kagiAccessToken  = "kagi-test-access-token"
+	kagiClientID    = "kanri-test"
+	kagiAccessToken = "kagi-test-access-token"
 )
 
 type kagiState struct {
@@ -40,10 +44,11 @@ type kagiCall struct {
 }
 
 // fakeKagi is Kagi's PUT /v1/tenants/{tenant_id} as ADR 09 section 3 and ADR 13 section 5 describe it: client
-// credentials without a scope, 401 without the token, and idempotent by version (a version at or below the
-// applied one answers 409 with applied_version).
+// credentials with an assertion signed by the ring of the Kanri (ADR 42), 401 without the token, and idempotent by
+// version (a version at or below the applied one answers 409 with applied_version).
 type fakeKagi struct {
 	server   *httptest.Server
+	ring     *serviceclient.Ring
 	mu       sync.Mutex
 	applied  map[string]kagiState
 	calls    []kagiCall
@@ -51,9 +56,9 @@ type fakeKagi struct {
 	tokens   int
 }
 
-func startFakeKagi(t *testing.T) *fakeKagi {
+func startFakeKagi(t *testing.T, ring *serviceclient.Ring) *fakeKagi {
 	t.Helper()
-	k := &fakeKagi{applied: map[string]kagiState{}}
+	k := &fakeKagi{ring: ring, applied: map[string]kagiState{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /oauth/token", k.issueToken)
 	mux.HandleFunc("PUT /v1/tenants/{tenant_id}", k.putTenant)
@@ -63,9 +68,8 @@ func startFakeKagi(t *testing.T) *fakeKagi {
 }
 
 func (k *fakeKagi) issueToken(w http.ResponseWriter, r *http.Request) {
-	id, secret, ok := r.BasicAuth()
-	if err := r.ParseForm(); err != nil || !ok || id != kagiClientID || secret != kagiClientSecret ||
-		r.Form.Get("grant_type") != "client_credentials" || r.Form.Has("scope") || r.Form.Get("audience") != "kagi" {
+	if err := r.ParseForm(); err != nil || r.Form.Get("client_id") != kagiClientID || r.Form.Has("client_secret") || !k.isSignedByTheKanri(r) ||
+		r.Form.Get("grant_type") != "client_credentials" || r.Form.Get("scope") != "kagi:tenants:apply" || r.Form.Get("audience") != "kagi" {
 		http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 		return
 	}
@@ -73,6 +77,20 @@ func (k *fakeKagi) issueToken(w http.ResponseWriter, r *http.Request) {
 	k.tokens++
 	k.mu.Unlock()
 	writeJSON(w, http.StatusOK, tokenResponse{AccessToken: kagiAccessToken, TokenType: "Bearer", ExpiresIn: 300})
+}
+
+func (k *fakeKagi) isSignedByTheKanri(r *http.Request) bool {
+	set, err := k.ring.ListKeys(r.Context())
+	if err != nil {
+		return false
+	}
+	assertion, err := jwt.ParseSigned(r.Form.Get("client_assertion"), []jose.SignatureAlgorithm{jose.ES256})
+	if err != nil {
+		return false
+	}
+	var claims jwt.Claims
+	return assertion.Claims(set, &claims) == nil &&
+		claims.Validate(jwt.Expected{Issuer: kagiClientID, Subject: kagiClientID, AnyAudience: jwt.Audience{k.server.URL}, Time: time.Now()}) == nil
 }
 
 func (k *fakeKagi) putTenant(w http.ResponseWriter, r *http.Request) {

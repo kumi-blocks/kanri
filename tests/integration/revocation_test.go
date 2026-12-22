@@ -39,6 +39,7 @@ func startReplica(t *testing.T, env map[string]string) (string, string) {
 	t.Setenv("HTTP_ADDR", httpAddr)
 	t.Setenv("ADMIN_ADDR", adminAddr)
 	t.Setenv("OTEL_SDK_DISABLED", "true")
+	t.Setenv("KUMI_INSTALLATION", "saas")
 	t.Setenv("SHUTDOWN_DRAIN_DELAY", "0s")
 	authtest.SetAuthEnv(t)
 	for key, value := range env {
@@ -99,9 +100,9 @@ func TestARevokedCallerIsRefusedAndAReplicaWaitsForTheRevocations(t *testing.T) 
 	}
 	testkit.WaitFor(t, "the replica to read the topic", func() bool { return isReady(adminAddr) })
 
-	listPlans := func(token authtest.Token) int {
-		token.TenantID, token.Scopes, token.IssuedAt = platformTenant, []string{"kanri:plans:read"}, time.Now().Add(-time.Minute)
-		req, err := http.NewRequest(http.MethodGet, "http://"+httpAddr+"/kanri/v1/plans", nil)
+	readOwnTenant := func(token authtest.Token) int {
+		token.TenantID, token.Scopes, token.IssuedAt = platformTenant, []string{"kanri:tenant:read"}, time.Now().Add(-time.Minute)
+		req, err := http.NewRequest(http.MethodGet, "http://"+httpAddr+"/kanri/v1/tenant", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +118,7 @@ func TestARevokedCallerIsRefusedAndAReplicaWaitsForTheRevocations(t *testing.T) 
 	app := authtest.Token{Subject: "robot-revoked", ClientID: "robot-revoked"}
 	other := authtest.Token{Subject: "op-other", ClientID: "console", AuthMethods: []string{"pwd", "mfa"}, AuthTime: time.Now()}
 	for _, token := range []authtest.Token{person, app, other} {
-		if got := listPlans(token); got != http.StatusOK {
+		if got := readOwnTenant(token); got != http.StatusOK {
 			t.Fatalf("%s before the revocation: status %d", token.Subject, got)
 		}
 	}
@@ -129,9 +130,9 @@ func TestARevokedCallerIsRefusedAndAReplicaWaitsForTheRevocations(t *testing.T) 
 		}
 	}
 	for _, token := range []authtest.Token{person, app} {
-		testkit.WaitFor(t, token.Subject+" to be refused", func() bool { return listPlans(token) == http.StatusUnauthorized })
+		testkit.WaitFor(t, token.Subject+" to be refused", func() bool { return readOwnTenant(token) == http.StatusUnauthorized })
 	}
-	if got := listPlans(other); got != http.StatusOK {
+	if got := readOwnTenant(other); got != http.StatusOK {
 		t.Fatalf("another person: status %d", got)
 	}
 }

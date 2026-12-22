@@ -190,12 +190,16 @@ func TestOnlyOperatorsManageTenantsAndCustomersReadTheirOwn(t *testing.T) {
 	id := h.createTenant("Self")
 	customer := customerToken(id, "kanri:tenant:read", "kanri:tenants:read")
 
-	h.expect(h.send(customer, "GET", "/kanri/v1/tenants/"+id.String(), "", nil), 403, "KANRI-0001")
+	h.expect(h.send(customer, "GET", "/kanri/v1/tenants/"+id.String(), "", nil), 403, "KUMI-0004")
 	self := h.expect(h.send(customer, "GET", "/kanri/v1/tenant", "", nil), 200, "").body
 	if self["id"] != id.String() || self["status"] != "provisioning" {
 		t.Fatalf("own tenant = %v", self)
 	}
-	h.expect(h.send(ana.token(), "GET", "/kanri/v1/tenant", "", nil), 403, "")
+	h.expect(h.send(ana.token(), "GET", "/kanri/v1/tenant", "", nil), 403, "KUMI-0004")
+	platform := h.expect(h.send(signOperatorToken([]string{"kanri:tenant:read"}), "GET", "/kanri/v1/tenant", "", nil), 200, "").body
+	if platform["id"] != platformTenant.String() || platform["kind"] != "platform" {
+		t.Fatalf("own tenant of an operator = %v", platform)
+	}
 	h.expect(h.send(customerToken(ids.NewV7(), "kanri:tenant:read"), "GET", "/kanri/v1/tenant", "", nil), 401, "KUMI-0013")
 	h.expect(h.send("", "GET", "/kanri/v1/tenants", "", nil), 401, "KUMI-0002")
 

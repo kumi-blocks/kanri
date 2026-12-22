@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kumi-blocks/libs/kumi-auth/go/serviceclient"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-keys/go/keys/keystest"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
 	"go.opentelemetry.io/otel/propagation"
 
@@ -31,8 +33,15 @@ func startKagi(t *testing.T, status int, answer string) (*Client, *http.Header) 
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	client, err := NewClient(t.Context(), Config{URL: server.URL, TokenURL: server.URL + "/token", ClientID: "kanri", ClientSecret: "secret",
-		Audience: "kagi", Timeout: 5 * time.Second})
+	ring, err := serviceclient.NewRing(keystest.New(), "kanri-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ring.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(Config{URL: server.URL, TokenURL: server.URL + "/token", ClientID: "kanri", Audience: "kagi", Timeout: 5 * time.Second},
+		server.URL, ring)
 	if err != nil {
 		t.Fatal(err)
 	}

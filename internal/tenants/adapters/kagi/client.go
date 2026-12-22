@@ -1,5 +1,6 @@
 // Package kagi applies the identity state of a tenant through Kagi's /v1 (ADR 09 section 3): PUT /v1/tenants/{id}
-// with the status, the products and the version, idempotent by version, as the service the scope of the route names.
+// with the status, the products and the version, idempotent by version, as the service:kanri the scope of the route
+// names (ADR 42).
 package kagi
 
 import (
@@ -10,31 +11,33 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
+	"github.com/kumi-blocks/libs/kumi-auth/go/serviceclient"
 	"github.com/kumi-blocks/libs/kumi-runtime/go/app"
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
 
 	"github.com/kumi-blocks/kanri/internal/tenants/domain"
 )
 
-const maxErrorBody = 512
+const (
+	maxErrorBody     = 512
+	scopeApplyTenant = "kagi:tenants:apply"
+)
 
 type Config struct {
-	URL          string        `env:"KAGI_URL"`
-	TokenURL     string        `env:"KAGI_TOKEN_URL"`
-	ClientID     string        `env:"KAGI_CLIENT_ID"`
-	ClientSecret string        `env:"KAGI_CLIENT_SECRET"`
-	Audience     string        `env:"KAGI_AUDIENCE" envDefault:"kagi"`
-	Timeout      time.Duration `env:"KAGI_TIMEOUT" envDefault:"5s"`
+	URL      string `env:"KAGI_URL"`
+	TokenURL string `env:"KAGI_TOKEN_URL"`
+	ClientID string `env:"KAGI_CLIENT_ID"`
+	// ClientRing is the ring of kumi-keys that signs the assertions of the Kanri.
+	ClientRing string        `env:"KANRI_CLIENT_SIGNING_RING" envDefault:"kanri-client"`
+	Audience   string        `env:"KAGI_AUDIENCE" envDefault:"kagi"`
+	Timeout    time.Duration `env:"KAGI_TIMEOUT" envDefault:"5s"`
 }
 
-func (c Config) Validate() error {
-	if c.URL == "" || c.TokenURL == "" || c.ClientID == "" || c.ClientSecret == "" {
-		return errors.New("kagi: KAGI_URL, KAGI_TOKEN_URL, KAGI_CLIENT_ID and KAGI_CLIENT_SECRET are required")
+func (c Config) validate() error {
+	if c.URL == "" || c.TokenURL == "" || c.ClientID == "" {
+		return errors.New("kagi: KAGI_URL, KAGI_TOKEN_URL and KAGI_CLIENT_ID are required")
 	}
 	return nil
 }
@@ -46,20 +49,22 @@ type Client struct {
 
 var _ domain.IdentityProvider = (*Client)(nil)
 
-// NewClient authenticates with client credentials; the token is kept until shortly before it expires. The request names
-// no scope: Kagi gives the Kanri every scope that has it in callers, and only those (ADR 42).
-func NewClient(ctx context.Context, cfg Config) (*Client, error) {
-	if err := cfg.Validate(); err != nil {
+// NewClient proves the Kanri with an assertion signed by ring, whose public keys Kagi reads at the Kanri's JWKS (ADR 42
+// section 3). issuer is the iss of the tokens of Kagi.
+func NewClient(cfg Config, issuer string, ring *serviceclient.Ring) (*Client, error) {
+	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	credentials := clientcredentials.Config{
-		ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, TokenURL: cfg.TokenURL,
-		AuthStyle:      oauth2.AuthStyleInHeader,
-		EndpointParams: url.Values{"audience": {cfg.Audience}},
+	tokens, err := serviceclient.NewClient(serviceclient.Config{
+		ClientID: cfg.ClientID, Issuer: issuer, TokenURL: cfg.TokenURL, Audience: cfg.Audience, Scopes: []string{scopeApplyTenant}, Timeout: cfg.Timeout,
+	}, ring, serviceclient.WithTransport(app.NewTracedTransport(http.DefaultTransport)))
+	if err != nil {
+		return nil, fmt.Errorf("kagi: %w", err)
 	}
-	base := &http.Client{Timeout: cfg.Timeout, Transport: app.NewTracedTransport(http.DefaultTransport)}
-	client := credentials.Client(context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient, base))
-	client.Timeout = cfg.Timeout
+	client, err := tokens.NewHTTPClient(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("kagi: %w", err)
+	}
 	return &Client{base: strings.TrimRight(cfg.URL, "/"), http: client}, nil
 }
 

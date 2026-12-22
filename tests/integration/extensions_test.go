@@ -99,7 +99,7 @@ func TestKumiHasNoWayToTurnOffTheTrailOfACustomer(t *testing.T) {
 	check("turned on by the customer")
 
 	all := append([]string{"kanri:extensions:write"}, allScopes...)
-	h.expect(h.send(signOperatorToken(all), "PUT", ownExtensions+"kiroku", newKey(), buildSwitch(false)), 403, "KANRI-0008")
+	h.expect(h.send(signOperatorToken(all), "PUT", ownExtensions+"kiroku", newKey(), buildSwitch(false)), 409, "KANRI-0012")
 	h.expect(h.send(ana.token(), "PUT", path+"/extensions/kiroku", newKey(), buildSwitch(false)), 404, "")
 	terms := map[string]any{"rate": map[string]any{"rps": 50, "burst": 100}, "resource_limits": map[string]any{}, "meters": []any{}}
 	h.expect(h.send(ana.token(), "POST", "/kanri/v1/plans/starter/versions", newKey(), map[string]any{

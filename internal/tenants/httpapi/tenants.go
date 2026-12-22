@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
@@ -32,7 +33,6 @@ const (
 )
 
 type Handlers struct {
-	Caller            httpkit.Caller
 	CreateTenant      *command.CreateTenant
 	SuspendTenant     *command.SuspendTenant
 	ReactivateTenant  *command.ReactivateTenant
@@ -208,21 +208,24 @@ var (
 	pageHome       = httpkit.PageLabel{EN: "Home", PT: "Início"}
 	pageTenants    = httpkit.PageLabel{EN: "Tenants", PT: "Tenants"}
 	pageRegistry   = httpkit.PageLabel{EN: "Registry", PT: "Registro"}
-	platformOnly   = []string{httpkit.MarkPlatformOnly}
-	operatorFresh  = []string{httpkit.MarkPlatformOnly, httpkit.MarkFreshMFA}
 )
 
-// ListScopes is every scope the tenant operations require, with the marks of ADR 32 and ADR 40: the operator
-// scopes are only for the platform tenant, and what changes a tenant asks a person for a recent second factor.
+// ListScopes is every scope the tenant operations require, with who may call and on whose tenant (ADR 42); what changes
+// a tenant asks a person for a recent second factor (ADR 40).
 func ListScopes() []httpkit.ScopeDeclaration {
 	return []httpkit.ScopeDeclaration{
-		{Name: ScopeSelf, Description: "Read your own tenant: its state, contract, products and extensions", Label: pageHome},
-		{Name: ScopeRead, Description: "Read every tenant, its contract and its state in Kagi", Label: pageTenants, Marks: platformOnly},
-		{Name: ScopeWrite, Description: "Create tenants and change their contract", Label: pageTenants, Marks: operatorFresh},
-		{Name: ScopeLifecycle, Description: "Suspend and reactivate tenants and request or approve their closing", Label: pageTenants, Marks: operatorFresh},
-		{Name: ScopeRegistry, Description: "Publish the tenant registry again", Label: pageRegistry, Marks: platformOnly},
+		{Name: ScopeSelf, Description: "Read your own tenant: its state, contract, products and extensions", Label: pageHome,
+			Callers: httpkit.CustomerCallers, Tenant: auth.ReachOwn},
+		{Name: ScopeRead, Description: "Read every tenant, its contract and its state in Kagi", Label: pageTenants,
+			Callers: httpkit.OperatorCallers, Tenant: auth.ReachCustomers},
+		{Name: ScopeWrite, Description: "Create tenants and change their contract", Label: pageTenants,
+			Callers: httpkit.OperatorCallers, Tenant: auth.ReachCustomers, Marks: httpkit.FreshMFA},
+		{Name: ScopeLifecycle, Description: "Suspend and reactivate tenants and request or approve their closing", Label: pageTenants,
+			Callers: httpkit.OperatorCallers, Tenant: auth.ReachCustomers, Marks: httpkit.FreshMFA},
+		{Name: ScopeRegistry, Description: "Publish the tenant registry again", Label: pageRegistry,
+			Callers: httpkit.OperatorCallers, Tenant: auth.ReachInstallation},
 		{Name: ScopeExtensions, Description: "Turn the extensions of your own tenant on and off", Label: pageExtensions,
-			Marks: []string{httpkit.MarkFreshMFA}},
+			Callers: httpkit.PersonCallers, Tenant: auth.ReachOwn, Marks: httpkit.FreshMFA},
 	}
 }
 
@@ -239,23 +242,20 @@ func (h Handlers) registerReads(api huma.API) {
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "listTenants", Method: http.MethodGet, Path: "/v1/tenants", Tags: []string{"Tenants"},
 		Summary: "List tenants", Description: "Pages the tenants by id. Removed tenants and the platform tenant are not listed.",
-	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired, errs.InvalidCursor), h.listTenants)
+	}, ScopeRead, "query"), errs.InvalidCursor), h.listTenants)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "getTenant", Method: http.MethodGet, Path: "/v1/tenants/{tenant_id}", Tags: []string{"Tenants"},
 		Summary: "Get a tenant", Description: "Answers the tenant, its contract, its entitlements and its state in Kagi.",
-	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired, domain.ErrTenantNotFound, errs.InvalidField), h.readTenant)
+	}, ScopeRead, "query"), domain.ErrTenantNotFound, errs.InvalidField), h.readTenant)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "getOwnTenant", Method: http.MethodGet, Path: "/v1/tenant", Tags: []string{"Tenants"},
 		Summary: "Get your tenant", Description: "Answers the tenant of the token: its state, contract, entitlements and extensions.",
-	}, ScopeSelf, "query"), httpkit.ErrCustomerTokenRequired, domain.ErrTenantNotFound), h.readOwnTenant)
+	}, ScopeSelf, "query"), domain.ErrTenantNotFound), h.readOwnTenant)
 }
 
 func (h Handlers) listTenants(ctx context.Context, in *ListTenantsInput) (*ListTenantsOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
 	var after ids.UUID
 	if in.After != "" {
 		var err error
@@ -280,9 +280,6 @@ func (h Handlers) listTenants(ctx context.Context, in *ListTenantsInput) (*ListT
 }
 
 func (h Handlers) readTenant(ctx context.Context, in *TenantPathInput) (*TenantOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
 	id, err := parseTenantID(in.TenantID)
 	if err != nil {
 		return nil, err
@@ -295,7 +292,7 @@ func (h Handlers) readTenant(ctx context.Context, in *TenantPathInput) (*TenantO
 }
 
 func (h Handlers) readOwnTenant(ctx context.Context, _ *struct{}) (*TenantOutput, error) {
-	actor, err := h.Caller.RequireCustomer(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}

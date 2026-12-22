@@ -31,8 +31,10 @@ type Actor struct {
 	Subject  string
 	ClientID string
 	TenantID ids.UUID
-	Name     string
-	MFA      bool
+	// Caller is the kind of caller Kagi signed in the token; the workers have none.
+	Caller auth.Caller
+	Name   string
+	MFA    bool
 }
 
 var System = Actor{Subject: ActorTypeSystem}
@@ -41,10 +43,10 @@ func (a Actor) ReadType() string {
 	switch {
 	case a.Subject == ActorTypeSystem && a.ClientID == "":
 		return ActorTypeSystem
-	case a.Subject == "" || a.Subject == a.ClientID:
-		return ActorTypeApp
-	default:
+	case a.Caller.IsPerson():
 		return ActorTypeUser
+	default:
+		return ActorTypeApp
 	}
 }
 
@@ -110,18 +112,19 @@ func (l Log) Record(ctx context.Context, e Entry) error {
 
 func (l Log) listTrails(e Entry) []ids.UUID {
 	switch {
-	case e.TenantID.IsNil() || e.TenantID == l.Platform:
+	case e.TenantID.IsNil() || l.isPlatform(e.TenantID):
 		return []ids.UUID{l.Platform}
-	case l.isOperator(e.Actor) || e.OfPlatform:
+	case e.Actor.isOperator() || e.OfPlatform:
 		return []ids.UUID{e.TenantID, l.Platform}
 	default:
 		return []ids.UUID{e.TenantID}
 	}
 }
 
-func (l Log) isOperator(a Actor) bool {
-	return a.ReadType() != ActorTypeSystem && a.TenantID == l.Platform
-}
+func (a Actor) isOperator() bool { return a.Caller == auth.CallerOperator }
+
+// isPlatform tells the trail of Kumi from the one of a customer, never who calls.
+func (l Log) isPlatform(tenantID ids.UUID) bool { return tenantID == l.Platform }
 
 func (l Log) write(ctx context.Context, e Entry, trail ids.UUID) error {
 	tx, err := pgtx.ReadTx(ctx)
@@ -150,7 +153,7 @@ func (l Log) write(ctx context.Context, e Entry, trail ids.UUID) error {
 // isForeign tells an act of a customer in the trail of Kumi, where the id is enough: neither the name nor the address of
 // the person goes there.
 func (l Log) isForeign(e Entry, trail ids.UUID) bool {
-	return trail == l.Platform && !l.isOperator(e.Actor)
+	return l.isPlatform(trail) && !e.Actor.isOperator()
 }
 
 func (l Log) readLabel(e Entry, trail ids.UUID) string {
@@ -167,10 +170,10 @@ func (l Log) readClientIP(ctx context.Context, e Entry, trail ids.UUID) string {
 	return auth.ReadClientIP(ctx)
 }
 
-// buildOperator fills the operator block when a Kumi operator, with a token of the platform tenant, acts on a
-// customer tenant: id, role, reason and MFA, equal in both trails; the name goes in the actor label.
+// buildOperator fills the operator block when an operator acts on a customer tenant: id, role, reason and MFA, equal in
+// both trails; the name goes in the actor label.
 func (l Log) buildOperator(e Entry) *auditfact.Operator {
-	if !l.isOperator(e.Actor) || e.TenantID.IsNil() || e.TenantID == l.Platform {
+	if !e.Actor.isOperator() || e.TenantID.IsNil() || l.isPlatform(e.TenantID) {
 		return nil
 	}
 	return &auditfact.Operator{ID: e.Actor.ReadID(), Role: auditfact.RoleKumiOperator, Reason: e.Reason, MFA: e.Actor.MFA,

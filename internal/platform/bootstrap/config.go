@@ -41,6 +41,18 @@ func (c Config) readPlatformTenant() (ids.UUID, error) {
 	return id, nil
 }
 
+// checkInstallation follows Kagi: KUMI_INSTALLATION is required, and one that contradicts the rest stops the start. The
+// Kagi of a customer has no route for the Kanri to call.
+func (c Config) checkInstallation() error {
+	switch {
+	case c.Auth.Installation == "":
+		return errors.New("KUMI_INSTALLATION is required: saas or byoc")
+	case c.Auth.Installation == auth.InstallationBYOC && c.Kagi.URL != "":
+		return errors.New("KAGI_URL is set with KUMI_INSTALLATION=byoc: only the Kanri of the SaaS applies tenants to Kagi")
+	}
+	return nil
+}
+
 func (c Config) checkWorker() error {
 	var problems []error
 	if len(c.KafkaBrokers) == 0 {

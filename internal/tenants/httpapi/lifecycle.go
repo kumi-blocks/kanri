@@ -17,7 +17,7 @@ const freshMFA = "Needs multi-factor authentication in the last 10 minutes, and 
 
 func lifecycleErrors(extra ...errs.Definition) []errs.Definition {
 	defs := make([]errs.Definition, 0, 5+len(idempotencyErrors)+len(extra))
-	defs = append(defs, httpkit.ErrPlatformTenantRequired, domain.ErrTenantNotFound, domain.ErrInvalidTransition,
+	defs = append(defs, domain.ErrTenantNotFound, domain.ErrInvalidTransition,
 		domain.ErrTenantKindNotSupported, errs.InvalidField)
 	return append(append(defs, idempotencyErrors...), extra...)
 }
@@ -47,7 +47,7 @@ func (h Handlers) registerLifecycle(api huma.API) {
 }
 
 func (h Handlers) suspendTenant(ctx context.Context, in *SuspendInput) (*TenantOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (h Handlers) suspendTenant(ctx context.Context, in *SuspendInput) (*TenantO
 }
 
 func (h Handlers) reactivateTenant(ctx context.Context, in *ReactivateInput) (*TenantOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func (h Handlers) reactivateTenant(ctx context.Context, in *ReactivateInput) (*T
 }
 
 func (h Handlers) requestClose(ctx context.Context, in *CloseInput) (*CloseRequestOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (h Handlers) requestClose(ctx context.Context, in *CloseInput) (*CloseReque
 }
 
 func (h Handlers) approveClose(ctx context.Context, in *ApproveCloseInput) (*TenantOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}

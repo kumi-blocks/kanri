@@ -9,9 +9,13 @@ import (
 
 	"github.com/kumi-blocks/libs/kumi-auth/go/accessaudit"
 	"github.com/kumi-blocks/libs/kumi-auth/go/guard"
+	"github.com/kumi-blocks/libs/kumi-auth/go/serviceclient"
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-events/go/relay"
+	"github.com/kumi-blocks/libs/kumi-keys/go/keys"
+	"github.com/kumi-blocks/libs/kumi-keys/go/keys/localkey"
+	"github.com/kumi-blocks/libs/kumi-keys/go/keys/vaulttransit"
 	"github.com/kumi-blocks/libs/kumi-license/go/license"
 	"github.com/kumi-blocks/libs/kumi-runtime/go/app"
 	"github.com/kumi-blocks/libs/kumi-runtime/go/config"
@@ -43,7 +47,14 @@ func Run(ctx context.Context, version string) error {
 	if err != nil {
 		return err
 	}
+	if err = cfg.checkInstallation(); err != nil {
+		return err
+	}
 	platform, err := cfg.readPlatformTenant()
+	if err != nil {
+		return err
+	}
+	ring, err := openClientRing(ctx, cfg, a.Logger())
 	if err != nil {
 		return err
 	}
@@ -62,12 +73,12 @@ func Run(ctx context.Context, version string) error {
 		return err
 	}
 	if a.RunMode().RunsAPI() {
-		if err = addAPI(a, cfg, modules, platform); err != nil {
+		if err = addAPI(a, cfg, modules, ring); err != nil {
 			return err
 		}
 	}
 	if a.RunMode().RunsWorker() {
-		closeWorker, err := addWorker(ctx, a, cfg, modules, platform)
+		closeWorker, err := addWorker(ctx, a, cfg, modules, platform, ring)
 		if err != nil {
 			return err
 		}
@@ -84,7 +95,7 @@ func buildLicenseVerifier() (*license.Verifier, error) {
 	return license.NewVerifier(trusted)
 }
 
-func addAPI(a *app.App, cfg Config, m *Modules, platform ids.UUID) error {
+func addAPI(a *app.App, cfg Config, m *Modules, ring *serviceclient.Ring) error {
 	if err := cfg.checkAPI(); err != nil {
 		return err
 	}
@@ -98,10 +109,14 @@ func addAPI(a *app.App, cfg Config, m *Modules, platform ids.UUID) error {
 	if err != nil {
 		return err
 	}
-	router, err := httpkit.NewRouter(httpkit.RouterConfig{
-		Verifier: access.Verifier(), Resolver: tenantspg.NewResolver(m.Tenants, platform), Logger: a.Logger(),
-		DocsMode: cfg.DocsMode, Catalog: ListCatalog(), Modules: BuildRoutes(m, platform), AccessRecorder: recorder,
-	})
+	routerConfig := httpkit.RouterConfig{
+		Installation: cfg.Auth.Installation, Verifier: access.Verifier(), Resolver: tenantspg.NewResolver(m.Tenants), Logger: a.Logger(),
+		DocsMode: cfg.DocsMode, Catalog: ListCatalog(), Modules: BuildRoutes(m), AccessRecorder: recorder,
+	}
+	if ring != nil {
+		routerConfig.ClientKeys = ring.NewJWKSHandler(a.Logger())
+	}
+	router, err := httpkit.NewRouter(routerConfig)
 	if err != nil {
 		return err
 	}
@@ -149,7 +164,7 @@ func NewWorker(m *Modules, topic *kafka.Topic, producer *kgo.Client, identity *k
 	return w, nil
 }
 
-func addWorker(ctx context.Context, a *app.App, cfg Config, m *Modules, platform ids.UUID) (func(), error) {
+func addWorker(ctx context.Context, a *app.App, cfg Config, m *Modules, platform ids.UUID, ring *serviceclient.Ring) (func(), error) {
 	if err := cfg.checkWorker(); err != nil {
 		return nil, err
 	}
@@ -163,10 +178,12 @@ func addWorker(ctx context.Context, a *app.App, cfg Config, m *Modules, platform
 		producer.Close()
 		return nil, err
 	}
-	identity, err := buildIdentity(ctx, cfg, a.Logger())
-	if err != nil {
-		producer.Close()
-		return nil, err
+	var identity *kagi.Client
+	if ring != nil {
+		if identity, err = kagi.NewClient(cfg.Kagi, cfg.Auth.Issuer, ring); err != nil {
+			producer.Close()
+			return nil, err
+		}
 	}
 	w, err := NewWorker(m, topic, producer, identity, cfg.CheckpointEvery)
 	if err != nil {
@@ -196,14 +213,26 @@ func addWorker(ctx context.Context, a *app.App, cfg Config, m *Modules, platform
 	return producer.Close, nil
 }
 
-// buildIdentity is the Kagi client, or nil with a warning while KAGI_URL is empty: new tenants then stay in
-// provisioning (ADR 13 section 5).
-func buildIdentity(ctx context.Context, cfg Config, logger *slog.Logger) (*kagi.Client, error) {
+// openClientRing opens the keys the Kanri signs in to Kagi with, which the API publishes and the worker signs with. It is
+// nil with a warning while KAGI_URL is empty: new tenants then stay in provisioning (ADR 13 section 5).
+func openClientRing(ctx context.Context, cfg Config, logger *slog.Logger) (*serviceclient.Ring, error) {
 	if cfg.Kagi.URL == "" {
 		logger.WarnContext(ctx, "kagi is not configured, new tenants stay in provisioning", "env", "KAGI_URL")
 		return nil, nil
 	}
-	return kagi.NewClient(ctx, cfg.Kagi)
+	keysConfig, err := keys.ConfigFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	opened, err := keys.Open(ctx, keysConfig, localkey.Factory{}, vaulttransit.Factory{})
+	if err != nil {
+		return nil, err
+	}
+	ring, err := serviceclient.NewRing(opened.Signer(), cfg.Kagi.ClientRing)
+	if err != nil {
+		return nil, err
+	}
+	return ring, ring.Ensure(ctx)
 }
 
 func registerIdentityMetrics(store *tenantspg.Store, c clock.Clock) error {

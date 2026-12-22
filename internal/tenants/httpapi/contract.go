@@ -15,7 +15,7 @@ import (
 )
 
 func (h Handlers) registerContract(api huma.API) {
-	writeErrors := append([]errs.Definition{httpkit.ErrPlatformTenantRequired, commercial.ErrPlanNotFound, errs.InvalidField}, idempotencyErrors...)
+	writeErrors := append([]errs.Definition{commercial.ErrPlanNotFound, errs.InvalidField}, idempotencyErrors...)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "createTenant", Method: http.MethodPost, Path: "/v1/tenants", Tags: []string{"Tenants"},
@@ -35,11 +35,11 @@ func (h Handlers) registerContract(api huma.API) {
 		OperationID: "republishRegistry", Method: http.MethodPost, Path: "/v1/registry/republish", Tags: []string{"Registry"},
 		Summary:     "Publish every tenant again",
 		Description: "Writes every live tenant to kanri.tenant.v1 again, at its current version. For a topic lost or a product that needs a fresh start.",
-	}, ScopeRegistry, "write"), append([]errs.Definition{httpkit.ErrPlatformTenantRequired}, idempotencyErrors...)...), h.republishRegistry)
+	}, ScopeRegistry, "write"), idempotencyErrors...), h.republishRegistry)
 }
 
 func (h Handlers) createTenant(ctx context.Context, in *CreateTenantInput) (*TenantOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (h Handlers) createTenant(ctx context.Context, in *CreateTenantInput) (*Ten
 }
 
 func (h Handlers) changeContract(ctx context.Context, in *ChangeContractInput) (*TenantOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (h Handlers) changeContract(ctx context.Context, in *ChangeContractInput) (
 }
 
 func (h Handlers) republishRegistry(ctx context.Context, in *RepublishInput) (*RepublishOutput, error) {
-	actor, err := h.Caller.RequireOperator(ctx)
+	actor, err := httpkit.ReadActor(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -33,8 +33,8 @@ import (
 // ListCatalog is every code Kanri answers besides the chain ones; the contract test fails when a route declares none.
 func ListCatalog() []errs.Definition {
 	return []errs.Definition{
-		httpkit.ErrPlatformTenantRequired, domain.ErrInvalidTransition, domain.ErrCloseNotApproved,
-		domain.ErrTenantNotFound, domain.ErrTenantKindNotSupported, commercial.ErrPlanNotFound, commercial.ErrPlanExists, httpkit.ErrCustomerTokenRequired,
+		domain.ErrInvalidTransition, domain.ErrCloseNotApproved,
+		domain.ErrTenantNotFound, domain.ErrTenantKindNotSupported, commercial.ErrPlanNotFound, commercial.ErrPlanExists,
 		licensing.ErrContractMismatch, licensing.ErrLicenseNotFound, licensing.ErrLicenseNotAvailable, licensing.ErrTokenRejected,
 		errs.IdempotencyKeyRequired, errs.IdempotencyKeyReused, errs.IdempotencyInProgress, errs.InvalidField, errs.InvalidCursor,
 		errs.Conflict,
@@ -68,15 +68,12 @@ func NewModules(db *pgtx.DB, topic string, platform ids.UUID, verifier *license.
 
 // BuildRoutes is the HTTP surface of every module. With a nil Modules the handlers are empty: enough to export the
 // OpenAPI document.
-func BuildRoutes(m *Modules, platform ids.UUID) []httpkit.Register {
-	caller := httpkit.Caller{Platform: platform}
+func BuildRoutes(m *Modules) []httpkit.Register {
 	if m == nil {
-		return []httpkit.Register{tenantsapi.Handlers{Caller: caller}.Register, commercialapi.Handlers{Caller: caller}.Register,
-			licensingapi.Handlers{Caller: caller}.Register}
+		return []httpkit.Register{tenantsapi.Handlers{}.Register, commercialapi.Handlers{}.Register, licensingapi.Handlers{}.Register}
 	}
 	l := m.Lifecycle
 	tenants := tenantsapi.Handlers{
-		Caller:            caller,
 		CreateTenant:      tenantscmd.NewCreateTenant(tenantscmd.CreateTenantDeps{LifecycleDeps: l, Plans: m.Plans, IDs: ids.NewGenerator(m.Clock)}),
 		SuspendTenant:     tenantscmd.NewSuspendTenant(l),
 		ReactivateTenant:  tenantscmd.NewReactivateTenant(l),
@@ -89,14 +86,12 @@ func BuildRoutes(m *Modules, platform ids.UUID) []httpkit.Register {
 		Clock:             m.Clock,
 	}
 	plans := commercialapi.Handlers{
-		Caller:            caller,
 		CreatePlan:        commercialcmd.NewCreatePlan(commercialcmd.CreatePlanDeps{Plans: m.Plans, Idempotency: l.Idempotency, Audit: l.Audit, Clock: m.Clock}),
 		CreatePlanVersion: commercialcmd.NewCreatePlanVersion(commercialcmd.CreatePlanVersionDeps{Plans: m.Plans, Idempotency: l.Idempotency, Audit: l.Audit, Clock: m.Clock}),
 		Plans:             commercialq.NewPlans(m.Plans),
 	}
 	licenseDeps := licensingcmd.Deps{UnitOfWork: m.DB, Licenses: m.Licenses, Tenants: m.Tenants, Idempotency: l.Idempotency, Audit: l.Audit, Clock: m.Clock}
 	licenses := licensingapi.Handlers{
-		Caller:          caller,
 		RegisterLicense: licensingcmd.NewRegisterLicense(licenseDeps, m.Verifier),
 		CancelLicense:   licensingcmd.NewCancelLicense(licenseDeps),
 		DownloadPackage: licensingcmd.NewDownloadPackage(licenseDeps),
@@ -112,5 +107,5 @@ func (m *Modules) EnsurePlatformTenant(ctx context.Context, platform ids.UUID) e
 
 // ExportSpec is the OpenAPI document Kanri serves.
 func ExportSpec() ([]byte, error) {
-	return httpkit.ExportSpec(ListCatalog(), BuildRoutes(nil, ids.Nil)...)
+	return httpkit.ExportSpec(ListCatalog(), BuildRoutes(nil)...)
 }

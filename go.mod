@@ -8,7 +8,7 @@ require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/go-jose/go-jose/v4 v4.1.5
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222184640-21e8e0e17755
+	github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222201646-d69107047cb7
 	github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47
 	github.com/kumi-blocks/libs/kumi-events/go v0.1.0-snapshot.1.0.20261222183200-282f7009e2b6
 	github.com/kumi-blocks/libs/kumi-keys/go v0.1.0-snapshot.1
@@ -25,7 +25,6 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/oauth2 v0.37.0
 )
 
 require (

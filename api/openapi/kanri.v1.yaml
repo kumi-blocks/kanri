@@ -958,13 +958,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -985,7 +978,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -1061,7 +1053,6 @@ paths:
       tags:
         - Plans
       x-kumi-error-codes:
-        - KANRI-0001
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -1148,13 +1139,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -1175,7 +1159,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -1251,7 +1234,6 @@ paths:
       tags:
         - Licenses
       x-kumi-error-codes:
-        - KANRI-0001
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -1326,13 +1308,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -1353,7 +1328,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -1429,7 +1403,6 @@ paths:
       tags:
         - Plans
       x-kumi-error-codes:
-        - KANRI-0001
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -1535,13 +1508,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -1562,7 +1528,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -1688,7 +1653,6 @@ paths:
       tags:
         - Plans
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0007
         - KUMI-0001
         - KUMI-0002
@@ -1778,13 +1742,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -1805,7 +1762,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -1902,7 +1858,6 @@ paths:
       tags:
         - Plans
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0006
         - KUMI-0001
         - KUMI-0002
@@ -2019,13 +1974,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -2046,7 +1994,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -2185,7 +2132,6 @@ paths:
       tags:
         - Plans
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0006
         - KUMI-0001
         - KUMI-0002
@@ -2283,13 +2229,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -2310,7 +2249,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -2428,7 +2366,6 @@ paths:
       tags:
         - Registry
       x-kumi-error-codes:
-        - KANRI-0001
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -2506,13 +2443,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0008:
-                  summary: Customer tenant token required
-                  value:
-                    code: KANRI-0008
-                    status: 403
-                    title: Customer tenant token required
-                    type: https://kumi.dev/errors/KANRI-0008
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -2533,7 +2463,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0008
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -2631,7 +2560,6 @@ paths:
         - Tenants
       x-kumi-error-codes:
         - KANRI-0005
-        - KANRI-0008
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -2748,13 +2676,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0008:
-                  summary: Customer tenant token required
-                  value:
-                    code: KANRI-0008
-                    status: 403
-                    title: Customer tenant token required
-                    type: https://kumi.dev/errors/KANRI-0008
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -2775,7 +2696,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0008
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -2932,7 +2852,6 @@ paths:
       x-kumi-error-codes:
         - KANRI-0002
         - KANRI-0005
-        - KANRI-0008
         - KANRI-0012
         - KUMI-0001
         - KUMI-0002
@@ -3012,13 +2931,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0008:
-                  summary: Customer tenant token required
-                  value:
-                    code: KANRI-0008
-                    status: 403
-                    title: Customer tenant token required
-                    type: https://kumi.dev/errors/KANRI-0008
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -3039,7 +2951,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0008
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -3137,7 +3048,6 @@ paths:
         - Licenses
       x-kumi-error-codes:
         - KANRI-0005
-        - KANRI-0008
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -3241,13 +3151,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0008:
-                  summary: Customer tenant token required
-                  value:
-                    code: KANRI-0008
-                    status: 403
-                    title: Customer tenant token required
-                    type: https://kumi.dev/errors/KANRI-0008
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -3268,7 +3171,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0008
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -3386,7 +3288,6 @@ paths:
       tags:
         - Licenses
       x-kumi-error-codes:
-        - KANRI-0008
         - KANRI-0010
         - KANRI-0011
         - KUMI-0001
@@ -3491,13 +3392,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -3518,7 +3412,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -3594,7 +3487,6 @@ paths:
       tags:
         - Tenants
       x-kumi-error-codes:
-        - KANRI-0001
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -3701,13 +3593,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -3728,7 +3613,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -3867,7 +3751,6 @@ paths:
       tags:
         - Tenants
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0006
         - KUMI-0001
         - KUMI-0002
@@ -3964,13 +3847,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -3991,7 +3867,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -4088,7 +3963,6 @@ paths:
       tags:
         - Tenants
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0005
         - KUMI-0001
         - KUMI-0002
@@ -4205,13 +4079,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -4232,7 +4099,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -4395,7 +4261,6 @@ paths:
       tags:
         - Tenants
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0002
         - KANRI-0005
         - KANRI-0012
@@ -4512,13 +4377,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -4539,7 +4397,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -4702,7 +4559,6 @@ paths:
       tags:
         - Tenants
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0002
         - KANRI-0004
         - KANRI-0005
@@ -4825,13 +4681,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -4852,7 +4701,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -5015,7 +4863,6 @@ paths:
       tags:
         - Tenants
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0002
         - KANRI-0005
         - KANRI-0006
@@ -5115,13 +4962,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -5142,7 +4982,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -5239,7 +5078,6 @@ paths:
       tags:
         - Licenses
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0005
         - KUMI-0001
         - KUMI-0002
@@ -5345,13 +5183,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -5372,7 +5203,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -5519,7 +5349,6 @@ paths:
       tags:
         - Licenses
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0002
         - KANRI-0005
         - KANRI-0009
@@ -5639,13 +5468,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -5666,7 +5488,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -5845,7 +5666,6 @@ paths:
       tags:
         - Licenses
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0002
         - KANRI-0005
         - KANRI-0009
@@ -5978,13 +5798,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -6005,7 +5818,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -6160,7 +5972,6 @@ paths:
       tags:
         - Licenses
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0005
         - KANRI-0010
         - KANRI-0011
@@ -6279,13 +6090,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -6306,7 +6110,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -6424,7 +6227,6 @@ paths:
       tags:
         - Licenses
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0010
         - KANRI-0011
         - KUMI-0001
@@ -6542,13 +6344,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -6569,7 +6364,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -6724,7 +6518,6 @@ paths:
       tags:
         - Tenants
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0002
         - KANRI-0005
         - KANRI-0012
@@ -6846,13 +6639,6 @@ paths:
           content:
             application/problem+json:
               examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -6873,7 +6659,6 @@ paths:
                   - properties:
                       code:
                         enum:
-                          - KANRI-0001
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -7028,7 +6813,6 @@ paths:
       tags:
         - Tenants
       x-kumi-error-codes:
-        - KANRI-0001
         - KANRI-0002
         - KANRI-0005
         - KANRI-0012
@@ -7060,10 +6844,6 @@ tags:
   - description: Plans and their immutable versions.
     name: Plans
 x-kumi-errors:
-  - code: KANRI-0001
-    name: platform_tenant_required
-    status: 403
-    title: Platform tenant required
   - code: KANRI-0002
     name: invalid_transition
     status: 409
@@ -7084,10 +6864,6 @@ x-kumi-errors:
     name: plan_exists
     status: 409
     title: Plan already exists
-  - code: KANRI-0008
-    name: customer_token_required
-    status: 403
-    title: Customer tenant token required
   - code: KANRI-0009
     name: license_contract_mismatch
     status: 422
@@ -7172,41 +6948,54 @@ x-kumi-scopes:
       label:
         en: Home
         pt: Início
+      callers:
+        - person
+        - app
+      tenant: own
     - name: kanri:tenants:read
       description: Read every tenant, its contract and its state in Kagi
       label:
         en: Tenants
         pt: Tenants
-      marks:
-        - platform_only
+      callers:
+        - operator
+      tenant: customers
     - name: kanri:tenants:write
       description: Create tenants and change their contract
       label:
         en: Tenants
         pt: Tenants
+      callers:
+        - operator
+      tenant: customers
       marks:
-        - platform_only
         - fresh_mfa
     - name: kanri:tenants:lifecycle
       description: Suspend and reactivate tenants and request or approve their closing
       label:
         en: Tenants
         pt: Tenants
+      callers:
+        - operator
+      tenant: customers
       marks:
-        - platform_only
         - fresh_mfa
     - name: kanri:registry:write
       description: Publish the tenant registry again
       label:
         en: Registry
         pt: Registro
-      marks:
-        - platform_only
+      callers:
+        - operator
+      tenant: installation
     - name: kanri:extensions:write
       description: Turn the extensions of your own tenant on and off
       label:
         en: Extensions
         pt: Extensões
+      callers:
+        - person
+      tenant: own
       marks:
         - fresh_mfa
     - name: kanri:plans:read
@@ -7214,33 +7003,43 @@ x-kumi-scopes:
       label:
         en: Plans
         pt: Planos
-      marks:
-        - platform_only
+      callers:
+        - operator
+      tenant: installation
     - name: kanri:plans:write
       description: Create plans and their versions
       label:
         en: Plans
         pt: Planos
+      callers:
+        - operator
+      tenant: installation
       marks:
-        - platform_only
         - fresh_mfa
     - name: kanri:licenses:read
       description: Read the licenses of every tenant and download their drafts and packages
       label:
         en: Licenses
         pt: Licenças
-      marks:
-        - platform_only
+      callers:
+        - operator
+      tenant: customers
     - name: kanri:licenses:issue
       description: Register and cancel licenses
       label:
         en: Licenses
         pt: Licenças
+      callers:
+        - operator
+      tenant: customers
       marks:
-        - platform_only
         - fresh_mfa
     - name: kanri:tenant_licenses:read
       description: Read and download the licenses of your own tenant
       label:
         en: Licenses
         pt: Licenças
+      callers:
+        - person
+        - app
+      tenant: own

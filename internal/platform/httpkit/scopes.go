@@ -10,8 +10,16 @@ const (
 	Module    = "kanri"
 
 	// MarkFreshMFA asks for a person with a second factor in the last 10 minutes; kumi-auth enforces it (ADR 40).
-	MarkFreshMFA     = auth.MarkFreshMFA
-	MarkPlatformOnly = "platform_only"
+	MarkFreshMFA = auth.MarkFreshMFA
+)
+
+var (
+	OperatorCallers = []auth.Caller{auth.CallerOperator}
+	// CustomerCallers read the tenant of the token; PersonCallers change it with a second factor, which no app has.
+	CustomerCallers = []auth.Caller{auth.CallerPerson, auth.CallerApp}
+	PersonCallers   = []auth.Caller{auth.CallerPerson}
+
+	FreshMFA = []string{MarkFreshMFA}
 )
 
 // PageLabel names the console page a scope serves, in both languages of the profile editor (ADR 32, 2.1).
@@ -20,12 +28,15 @@ type PageLabel struct {
 	PT string `json:"pt"`
 }
 
-// ScopeDeclaration is one scope Kanri enforces, as Kagi builds its catalog from it (ADR 32, 2.2).
+// ScopeDeclaration is one scope of the contract. Kagi builds its catalog from it (ADR 32, 2.2) and gives the scope only to
+// Callers; kumi-auth refuses everybody else on its routes (ADR 42).
 type ScopeDeclaration struct {
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	Label       PageLabel `json:"label"`
-	Marks       []string  `json:"marks,omitempty"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Label       PageLabel     `json:"label"`
+	Callers     []auth.Caller `json:"callers"`
+	Tenant      auth.Reach    `json:"tenant"`
+	Marks       []string      `json:"marks,omitempty"`
 }
 
 // ScopeBlock is the x-kumi-scopes extension at the root of the contract.

@@ -9,11 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
@@ -24,11 +21,15 @@ import (
 
 	commercial "github.com/kumi-blocks/kanri/internal/commercial/domain"
 	"github.com/kumi-blocks/kanri/internal/platform/httpkit"
+	"github.com/kumi-blocks/kanri/internal/tenants/adapters/kagi"
 )
 
-const committedSpec = "../../../api/openapi/kanri.v1.yaml"
+const (
+	committedSpec   = "../../../api/openapi/kanri.v1.yaml"
+	committedMatrix = "../../../api/openapi/kanri.v1.access.csv"
+)
 
-var update = flag.Bool("update", false, "rewrite the committed OpenAPI document from the code")
+var update = flag.Bool("update", false, "rewrite the committed OpenAPI document and the access matrix from the code")
 
 func TestCommittedSpecIsWhatTheCodeServes(t *testing.T) {
 	spec, err := ExportSpec()
@@ -53,15 +54,21 @@ func TestCommittedSpecIsWhatTheCodeServes(t *testing.T) {
 	}
 }
 
-func TestEveryRouteHasOneScopeUnderTheKanriPrefix(t *testing.T) {
+func buildPolicy(t *testing.T, installation auth.Installation) *auth.RoutePolicy {
+	t.Helper()
 	spec, err := ExportSpec()
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := auth.NewRoutePolicyFromOpenAPI(spec, httpkit.SecurityScheme)
+	policy, err := auth.NewInstallationPolicyFromOpenAPI(spec, installation, httpkit.SecurityScheme)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return policy
+}
+
+func TestEveryRouteHasOneScopeUnderTheKanriPrefix(t *testing.T) {
+	policy := buildPolicy(t, auth.InstallationSaaS)
 	for _, pattern := range policy.ListPatterns() {
 		if !bytes.Contains([]byte(pattern), []byte(" /kanri/v1/")) {
 			t.Errorf("route %s is outside /kanri/v1", pattern)
@@ -88,7 +95,6 @@ func TestEveryCatalogCodeIsDeclaredByARoute(t *testing.T) {
 type scopeContract struct {
 	Paths map[string]map[string]struct {
 		Security []map[string][]string `yaml:"security"`
-		Codes    []string              `yaml:"x-kumi-error-codes"`
 	} `yaml:"paths"`
 	Scopes struct {
 		Module string `yaml:"module"`
@@ -114,54 +120,15 @@ func readScopeContract(t *testing.T) scopeContract {
 	return doc
 }
 
-// listScopeRoutes answers, per scope a route requires, whether every route of it is for the platform tenant only.
-func listScopeRoutes(doc scopeContract) map[string]bool {
-	platformOnly := map[string]bool{}
-	for _, item := range doc.Paths {
-		for _, op := range item {
-			for _, requirement := range op.Security {
-				for _, scope := range requirement[httpkit.SecurityScheme] {
-					operatorRoute := slices.Contains(op.Codes, string(httpkit.ErrPlatformTenantRequired.Code))
-					previous, seen := platformOnly[scope]
-					platformOnly[scope] = operatorRoute && (!seen || previous)
-				}
-			}
-		}
-	}
-	return platformOnly
-}
-
-// TestScopeBlockDeclaresExactlyTheScopesTheRoutesRequire keeps the x-kumi-scopes block, the source of the catalog of
-// Kagi, equal to what the routes enforce (ADR 32, 2.2).
-func TestScopeBlockDeclaresExactlyTheScopesTheRoutesRequire(t *testing.T) {
+// TestEveryScopeSaysWhereItShowsInTheConsole keeps what the catalog of Kagi needs of each scope (ADR 32, 2.2).
+func TestEveryScopeSaysWhereItShowsInTheConsole(t *testing.T) {
 	doc := readScopeContract(t)
-	routes := listScopeRoutes(doc)
-	required := make([]string, 0, len(routes))
-	for scope := range routes {
-		required = append(required, scope)
+	if doc.Scopes.Module != httpkit.Module {
+		t.Errorf("module = %q", doc.Scopes.Module)
 	}
-	slices.Sort(required)
-	declared := make([]string, 0, len(doc.Scopes.Scopes))
-	for _, scope := range doc.Scopes.Scopes {
-		declared = append(declared, scope.Name)
-	}
-	slices.Sort(declared)
-	if doc.Scopes.Module != httpkit.Module || !slices.Equal(declared, required) {
-		t.Errorf("x-kumi-scopes of %q declares %v, the routes require %v", doc.Scopes.Module, declared, required)
-	}
-}
-
-// TestPlatformOnlyMarksTheScopesOfTheOperatorRoutes ties the platform_only mark to the routes that refuse a customer
-// tenant (KANRI-0001), so Kagi never grants a customer what Kanri would refuse.
-func TestPlatformOnlyMarksTheScopesOfTheOperatorRoutes(t *testing.T) {
-	doc := readScopeContract(t)
-	routes := listScopeRoutes(doc)
 	for _, scope := range doc.Scopes.Scopes {
 		if scope.Description == "" || scope.Label["en"] == "" || scope.Label["pt"] == "" {
 			t.Errorf("%s needs a description and the en and pt labels", scope.Name)
-		}
-		if marked := slices.Contains(scope.Marks, httpkit.MarkPlatformOnly); marked != routes[scope.Name] {
-			t.Errorf("%s: platform_only = %v, its routes are for the platform tenant only = %v", scope.Name, marked, routes[scope.Name])
 		}
 	}
 }
@@ -182,11 +149,12 @@ func TestFreshMFAMarksTheScopesThatChangeATenantAPlanOrALicense(t *testing.T) {
 	}
 }
 
-func newRefusingRouter(t *testing.T) http.Handler {
+func newBareRouter(t *testing.T, installation auth.Installation) http.Handler {
 	t.Helper()
 	router, err := httpkit.NewRouter(httpkit.RouterConfig{
-		Verifier: authtest.Default().NewVerifier(), Resolver: openResolver{}, Logger: slog.New(slog.DiscardHandler), DocsMode: httpkit.DocsOff,
-		Catalog: ListCatalog(), Modules: BuildRoutes(nil, platformTenant),
+		Installation: installation, Verifier: authtest.NewVerifier(), Resolver: openResolver{}, Logger: slog.New(slog.DiscardHandler),
+		DocsMode: httpkit.DocsProtected, Catalog: ListCatalog(), Modules: BuildRoutes(nil),
+		ClientKeys: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -200,68 +168,92 @@ func (openResolver) Resolve(_ context.Context, id ids.UUID) (tenancy.Tenant, err
 	return tenancy.Tenant{ID: id}, nil
 }
 
-var platformTenant = ids.NewV7()
-
-// TestEveryMarkedRouteAnswersTheChallenge fails when the API ignores a mark of its own contract (ADR 40).
-func TestEveryMarkedRouteAnswersTheChallenge(t *testing.T) {
-	spec, err := ExportSpec()
-	if err != nil {
-		t.Fatal(err)
-	}
-	unchallenged, err := authtest.FindUnchallengedRoutes(newRefusingRouter(t), spec, httpkit.SecurityScheme)
-	if err != nil || len(unchallenged) > 0 {
-		t.Fatalf("marked routes with no challenge: %v %v", unchallenged, err)
+// TestEveryRouteRefusesWhoItsScopeDoesNotTake sends each refused request of the contract to every route, in both
+// installations (ADR 42).
+func TestEveryRouteRefusesWhoItsScopeDoesNotTake(t *testing.T) {
+	for _, installation := range []auth.Installation{auth.InstallationSaaS, auth.InstallationBYOC} {
+		t.Run(string(installation), func(t *testing.T) {
+			policy := buildPolicy(t, installation)
+			undenied, err := authtest.FindUndeniedRoutes(newBareRouter(t, installation), policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range undenied {
+				t.Error(route)
+			}
+			if absent := len(policy.ListAbsent()); (absent > 0) != (installation == auth.InstallationBYOC) {
+				t.Errorf("%d absent routes", absent)
+			}
+		})
 	}
 }
 
-// TestNoRouteTakesTheTokenOfTheOtherSide sends to every route a token with its scope and a recent second factor, from
-// the wrong side: a customer to the routes of the operator, and an operator to the routes of the customer. Both are
-// refused before any use case runs, so a customer never reaches another tenant, and Kumi never reaches the switch that
-// turns the trail of a customer off.
-func TestNoRouteTakesTheTokenOfTheOtherSide(t *testing.T) {
-	spec, err := ExportSpec()
+func TestCommittedAccessMatrixIsWhatTheContractSays(t *testing.T) {
+	if err := authtest.CheckMatrixFile(committedMatrix, buildPolicy(t, auth.InstallationSaaS), *update); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestOnlyKumiAuthTellsCallersApart keeps the rule of who calls in the scopes (ADR 42).
+func TestOnlyKumiAuthTellsCallersApart(t *testing.T) {
+	findings, err := authtest.FindCallerChecks("../..", authtest.CallerCheckException{
+		File: "platform/audit/audit.go", Function: "isPlatform",
+		Reason: "Tells the trail of Kumi from the one of a customer, never who calls.",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := auth.NewRoutePolicyFromOpenAPI(spec, httpkit.SecurityScheme)
-	if err != nil {
-		t.Fatal(err)
+	for _, finding := range findings {
+		t.Error(finding)
 	}
-	router := newRefusingRouter(t)
-	customerRoutes := 0
-	for _, pattern := range policy.ListPatterns() {
-		route, _ := policy.ReadRoute(pattern)
-		method, path, _ := strings.Cut(pattern, " ")
-		tenantID, code := ids.NewV7(), httpkit.ErrPlatformTenantRequired.Code
-		if path == "/kanri/v1/tenant" || strings.HasPrefix(path, "/kanri/v1/tenant/") {
-			tenantID, code = platformTenant, httpkit.ErrCustomerTokenRequired.Code
-			customerRoutes++
+}
+
+func TestTheRoutesOutOfTheContractAskWhatTheyDeclare(t *testing.T) {
+	router := newBareRouter(t, auth.InstallationSaaS)
+	token := authtest.BuildToken(ids.NewV7())
+	for name, c := range map[string]struct {
+		path, token string
+		want        int
+	}{
+		"the client keys":      {"/.well-known/jwks.json", "", http.StatusOK},
+		"docs without a token": {"/kanri/v1/docs/", "", http.StatusUnauthorized},
+		"docs":                 {"/kanri/v1/docs/", token, http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodGet, c.path, nil)
+		if c.token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.token)
 		}
-		path = strings.NewReplacer("{name}", "kiroku", "{plan_id}", "starter").Replace(path)
-		path = regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(path, ids.NewV7().String())
-		req := httptest.NewRequest(method, path, strings.NewReader(requestBodies[pattern]))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", "key")
-		req.Header.Set("Authorization", "Bearer "+authtest.Default().SignToken(authtest.Token{TenantID: tenantID, Subject: "person",
-			Scopes: []string{string(route.Permission)}, AuthMethods: []string{"pwd", "mfa"}, AuthTime: time.Now()}))
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), string(code)) {
-			t.Errorf("%s: got %d, want 403 %s: %s", pattern, rec.Code, code, rec.Body)
+		if rec.Code != c.want {
+			t.Errorf("%s = %d, want %d", name, rec.Code, c.want)
 		}
 	}
-	if customerRoutes != 4 {
-		t.Errorf("customer routes = %d, want 4", customerRoutes)
+}
+
+func TestTheInstallationIsRequiredAndAgreesWithTheRest(t *testing.T) {
+	build := func(installation auth.Installation, kagiURL string) Config {
+		return Config{Auth: auth.Config{Installation: installation}, Kagi: kagi.Config{URL: kagiURL}}
+	}
+	for _, cfg := range []Config{build(auth.InstallationSaaS, "http://kagi"), build(auth.InstallationSaaS, ""), build(auth.InstallationBYOC, "")} {
+		if err := cfg.checkInstallation(); err != nil {
+			t.Errorf("%q refused: %v", cfg.Auth.Installation, err)
+		}
+	}
+	for _, cfg := range []Config{build("", ""), build(auth.InstallationBYOC, "http://kagi")} {
+		if err := cfg.checkInstallation(); err == nil {
+			t.Errorf("%q with Kagi at %q accepted", cfg.Auth.Installation, cfg.Kagi.URL)
+		}
 	}
 }
 
 // TestAPlanAcceptsEverythingTheCatalogLists ties the catalog the console offers to what a plan version takes.
 func TestAPlanAcceptsEverythingTheCatalogLists(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/kanri/v1/catalog", nil)
-	req.Header.Set("Authorization", "Bearer "+authtest.Default().SignToken(authtest.Token{TenantID: platformTenant, Subject: "ana",
-		Scopes: []string{"kanri:plans:read"}}))
+	req.Header.Set("Authorization", "Bearer "+authtest.Default().SignToken(authtest.Token{TenantID: ids.NewV7(), Subject: "ana",
+		Caller: auth.CallerOperator, Scopes: []string{"kanri:plans:read"}}))
 	rec := httptest.NewRecorder()
-	newRefusingRouter(t).ServeHTTP(rec, req)
+	newBareRouter(t, auth.InstallationSaaS).ServeHTTP(rec, req)
 	var catalog struct{ Products, Extensions []struct{ Name string } }
 	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("got %d %v: %s", rec.Code, err, rec.Body)
@@ -279,17 +271,4 @@ func TestAPlanAcceptsEverythingTheCatalogLists(t *testing.T) {
 			t.Error(err)
 		}
 	}
-}
-
-var requestBodies = map[string]string{
-	"PUT /kanri/v1/tenant/extensions/{name}":                          `{"enabled":false,"reason":"x"}`,
-	"POST /kanri/v1/plans":                                            `{"id":"starter","name":"Starter"}`,
-	"POST /kanri/v1/plans/{plan_id}/versions":                         `{"products":{}}`,
-	"POST /kanri/v1/tenants":                                          `{"name":"A","plan_id":"starter","plan_version":1}`,
-	"PUT /kanri/v1/tenants/{tenant_id}/contract":                      `{"plan_id":"starter","plan_version":1}`,
-	"POST /kanri/v1/tenants/{tenant_id}/suspend":                      `{"reason":"fraud"}`,
-	"POST /kanri/v1/tenants/{tenant_id}/reactivate":                   `{}`,
-	"POST /kanri/v1/tenants/{tenant_id}/close":                        `{"reason":"x"}`,
-	"POST /kanri/v1/tenants/{tenant_id}/licenses/register":            `{"token":"x","reason":"x"}`,
-	"POST /kanri/v1/tenants/{tenant_id}/licenses/{license_id}/cancel": `{"reason":"x"}`,
 }

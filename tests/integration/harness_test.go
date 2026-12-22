@@ -26,8 +26,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
+	"github.com/kumi-blocks/libs/kumi-auth/go/serviceclient"
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-keys/go/keys"
+	"github.com/kumi-blocks/libs/kumi-keys/go/keys/keystest"
 	"github.com/kumi-blocks/libs/kumi-license/go/license/licensetest"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
@@ -65,6 +68,8 @@ type harness struct {
 	name     string
 	producer *kgo.Client
 	kagi     *fakeKagi
+	keys     *keystest.Fake
+	ring     *serviceclient.Ring
 	issuer   *licensetest.Issuer
 }
 
@@ -95,7 +100,9 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(pool.Close)
 
 	h := &harness{t: t, ctx: ctx, clock: clock.NewFake(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)), pool: pool,
-		name: fmt.Sprintf("kanri.tenant.v1.%s", strings.ReplaceAll(name, "_", "-")), kagi: startFakeKagi(t), issuer: licensetest.NewIssuer(t)}
+		name: fmt.Sprintf("kanri.tenant.v1.%s", strings.ReplaceAll(name, "_", "-")), keys: keystest.New(), issuer: licensetest.NewIssuer(t)}
+	h.ring = newClientRing(t, h.keys)
+	h.kagi = startFakeKagi(t, h.ring)
 	logger := slog.New(slog.DiscardHandler)
 	h.modules = bootstrap.NewModules(pgtx.New(pool), h.name, platformTenant, h.issuer.BuildVerifier(t), h.clock, logger)
 	if err = h.modules.EnsurePlatformTenant(ctx, platformTenant); err != nil {
@@ -109,8 +116,8 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	router, err := httpkit.NewRouter(httpkit.RouterConfig{
-		Verifier: verifier, Resolver: tenantspg.NewResolver(h.modules.Tenants, platformTenant), Logger: logger, DocsMode: httpkit.DocsOff,
-		Catalog: bootstrap.ListCatalog(), Modules: bootstrap.BuildRoutes(h.modules, platformTenant),
+		Installation: auth.InstallationSaaS, Verifier: verifier, Resolver: tenantspg.NewResolver(h.modules.Tenants), Logger: logger,
+		DocsMode: httpkit.DocsOff, Catalog: bootstrap.ListCatalog(), Modules: bootstrap.BuildRoutes(h.modules), ClientKeys: h.ring.NewJWKSHandler(logger),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,15 +132,33 @@ func newHarness(t *testing.T) *harness {
 	if err = errors.Join(h.topic.EnsureTopic(ctx), h.topic.EnsureAuditTopic(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := kagi.NewClient(ctx, kagi.Config{URL: h.kagi.server.URL, TokenURL: h.kagi.server.URL + "/oauth/token",
-		ClientID: kagiClientID, ClientSecret: kagiClientSecret, Audience: "kagi", Timeout: 5 * time.Second})
+	h.connectKagi(kagi.Config{URL: h.kagi.server.URL, TokenURL: h.kagi.server.URL + "/oauth/token", ClientID: kagiClientID}, h.kagi.server.URL, h.ring)
+	return h
+}
+
+func newClientRing(t *testing.T, signer keys.Signer) *serviceclient.Ring {
+	t.Helper()
+	ring, err := serviceclient.NewRing(signer, "kanri-client")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.worker, err = bootstrap.NewWorker(h.modules, h.topic, h.producer, identity, 30*time.Second); err != nil {
+	if err = ring.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return h
+	return ring
+}
+
+// connectKagi builds the worker over the Kagi of cfg, where the Kanri signs in with ring.
+func (h *harness) connectKagi(cfg kagi.Config, issuer string, ring *serviceclient.Ring) {
+	h.t.Helper()
+	cfg.Audience, cfg.Timeout = "kagi", 5*time.Second
+	identity, err := kagi.NewClient(cfg, issuer, ring)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if h.worker, err = bootstrap.NewWorker(h.modules, h.topic, h.producer, identity, 30*time.Second); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 type operator struct {
@@ -184,7 +209,7 @@ func (o operator) signToken(scopes []string) string {
 	now := time.Now()
 	claims := map[string]any{
 		"iss": authtest.IssuerURL, "aud": authtest.Audience, "sub": o.subject, "client_id": "console", "iat": now.Unix(),
-		"exp": now.Add(time.Hour).Unix(), "scope": strings.Join(scopes, " "), "tid": platformTenant.String(), "amr": amr, "name": o.name, "auth_time": now.Unix(),
+		"exp": now.Add(time.Hour).Unix(), "scope": strings.Join(scopes, " "), "tid": platformTenant.String(), auth.CallerClaim: string(auth.CallerOperator), "amr": amr, "name": o.name, "auth_time": now.Unix(),
 	}
 	key := operatorKey()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jose.JSONWebKey{Key: key.private, KeyID: key.jwk.KeyID}},
