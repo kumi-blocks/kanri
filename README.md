@@ -67,6 +67,7 @@ Com a marca `fresh_mfa` (ADR 40), a rota exige segundo fator nos últimos 10 min
 |---|---|---|
 | `POST /kanri/v1/plans`, `POST .../plans/{plan_id}/versions` | `kanri:plans:write` | `fresh_mfa`; versão publicada nunca muda |
 | `GET /kanri/v1/plans`, `GET .../plans/{plan_id}` | `kanri:plans:read` | |
+| `GET /kanri/v1/catalog` | `kanri:plans:read` | os produtos vendidos e as extensões, os nomes que uma versão de plano aceita |
 | `POST /kanri/v1/tenants`, `PUT .../tenants/{tenant_id}/contract` | `kanri:tenants:write` | `fresh_mfa`; o tenant nasce em `provisioning` |
 | `GET /kanri/v1/tenants`, `GET .../tenants/{tenant_id}` | `kanri:tenants:read` | paginação por `after` |
 | `POST .../{tenant_id}/suspend`, `/reactivate`, `/close`, `/close/approve` | `kanri:tenants:lifecycle` | `fresh_mfa`; encerrar exige dois operadores em 24 h |

@@ -4,6 +4,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -87,6 +88,17 @@ type PlanDetailOutput struct {
 	}
 }
 
+type CatalogItem struct {
+	Name string `json:"name" doc:"Name a plan version uses for it"`
+}
+
+type CatalogOutput struct {
+	Body struct {
+		Products   []CatalogItem `json:"products" doc:"Every product Kumi sells, by name: what products of a plan version accepts"`
+		Extensions []CatalogItem `json:"extensions" doc:"Every extension, by name: what extensions of a plan version accepts. They come with any product"`
+	}
+}
+
 type ListPlansOutput struct {
 	Body struct {
 		Plans []PlanBody `json:"plans" doc:"Every plan, by id"`
@@ -124,6 +136,11 @@ func (h Handlers) Register(api huma.API) {
 	}, ScopeWrite, "write"), append(writeErrors, domain.ErrPlanNotFound)...), h.createPlanVersion)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
+		OperationID: "getCatalog", Method: http.MethodGet, Path: "/v1/catalog", Tags: []string{"Plans"},
+		Summary: "Get what a plan can list", Description: "Answers the products Kumi sells and the extensions, the names a plan version accepts.",
+	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired), h.readCatalog)
+
+	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "listPlans", Method: http.MethodGet, Path: "/v1/plans", Tags: []string{"Plans"},
 		Summary: "List plans", Description: "Answers every plan.",
 	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired), h.listPlans)
@@ -132,6 +149,24 @@ func (h Handlers) Register(api huma.API) {
 		OperationID: "getPlan", Method: http.MethodGet, Path: "/v1/plans/{plan_id}", Tags: []string{"Plans"},
 		Summary: "Get a plan", Description: "Answers the plan and every version of it.",
 	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired, domain.ErrPlanNotFound), h.readPlan)
+}
+
+func (h Handlers) readCatalog(ctx context.Context, _ *struct{}) (*CatalogOutput, error) {
+	if _, err := h.Caller.RequireOperator(ctx); err != nil {
+		return nil, err
+	}
+	out := &CatalogOutput{}
+	out.Body.Products = toCatalogItems(domain.SoldProducts)
+	out.Body.Extensions = toCatalogItems(domain.Extensions)
+	return out, nil
+}
+
+func toCatalogItems(names []string) []CatalogItem {
+	items := make([]CatalogItem, 0, len(names))
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		items = append(items, CatalogItem{Name: name})
+	}
+	return items
 }
 
 func (h Handlers) createPlan(ctx context.Context, in *CreatePlanInput) (*PlanOutput, error) {

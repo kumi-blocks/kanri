@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/kumi-blocks/libs/kumi-testkit/go/authtest"
 	"go.yaml.in/yaml/v3"
 
+	commercial "github.com/kumi-blocks/kanri/internal/commercial/domain"
 	"github.com/kumi-blocks/kanri/internal/platform/httpkit"
 )
 
@@ -250,6 +252,32 @@ func TestNoRouteTakesTheTokenOfTheOtherSide(t *testing.T) {
 	}
 	if customerRoutes != 4 {
 		t.Errorf("customer routes = %d, want 4", customerRoutes)
+	}
+}
+
+// TestAPlanAcceptsEverythingTheCatalogLists ties the catalog the console offers to what a plan version takes.
+func TestAPlanAcceptsEverythingTheCatalogLists(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/kanri/v1/catalog", nil)
+	req.Header.Set("Authorization", "Bearer "+authtest.Default().SignToken(authtest.Token{TenantID: platformTenant, Subject: "ana",
+		Scopes: []string{"kanri:plans:read"}}))
+	rec := httptest.NewRecorder()
+	newRefusingRouter(t).ServeHTTP(rec, req)
+	var catalog struct{ Products, Extensions []struct{ Name string } }
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("got %d %v: %s", rec.Code, err, rec.Body)
+	}
+	if len(catalog.Products) != len(commercial.SoldProducts) || len(catalog.Extensions) != len(commercial.Extensions) {
+		t.Fatalf("catalog = %+v", catalog)
+	}
+	for _, product := range catalog.Products {
+		if err := commercial.ValidateProducts(map[string]commercial.ProductTerms{product.Name: {}}); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, extension := range catalog.Extensions {
+		if err := commercial.ValidateExtensions(map[string]commercial.ExtensionTerms{extension.Name: {}}); err != nil {
+			t.Error(err)
+		}
 	}
 }
 
