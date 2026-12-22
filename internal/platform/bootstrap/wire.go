@@ -53,6 +53,9 @@ func Run(ctx context.Context, version string) error {
 	defer pool.Close()
 	a.AddReadinessCheck("postgres", postgres.NewReadinessCheck(pool))
 	modules := NewModules(pgtx.New(pool), cfg.Topic, platform, clock.System(), a.Logger())
+	if err = modules.EnsurePlatformTenant(ctx, platform); err != nil {
+		return err
+	}
 	if a.RunMode().RunsAPI() {
 		if err = addAPI(a, cfg, modules, platform); err != nil {
 			return err
@@ -157,10 +160,14 @@ func addWorker(ctx context.Context, a *app.App, cfg Config, m *Modules, platform
 	}
 	logger := a.Logger()
 	a.AddWorker(app.NewPollingLoop("registry-publish", cfg.RelayInterval, logger, w.Publish.Execute))
-	a.AddWorker(app.NewPollingLoop("registry-audit", cfg.AuditEvery, logger, func(ctx context.Context) error {
+	auditRegistry := func(ctx context.Context) error {
 		_, auditErr := w.Audit.Execute(ctx)
 		return auditErr
-	}))
+	}
+	if err = auditRegistry(ctx); err != nil {
+		logger.WarnContext(ctx, "tenant topic not compared at start, the next pass tries again", "error", err)
+	}
+	a.AddWorker(app.NewPollingLoop("registry-audit", cfg.AuditEvery, logger, auditRegistry))
 	if w.Identity != nil {
 		a.AddWorker(app.NewPollingLoop("identity-reconcile", cfg.IdentityInterval, logger, func(ctx context.Context) error {
 			_, identityErr := w.Identity.Execute(ctx)

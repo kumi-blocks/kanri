@@ -15,6 +15,8 @@ type UnitOfWork interface {
 }
 
 type TenantRepository interface {
+	// InsertPlatformTenant reports false when the platform tenant is already there.
+	InsertPlatformTenant(ctx context.Context, t Tenant) (bool, error)
 	InsertTenant(ctx context.Context, t Tenant) error
 	LockTenant(ctx context.Context, id ids.UUID) (Tenant, error)
 	UpdateTenant(ctx context.Context, t Tenant) error
@@ -40,6 +42,7 @@ type PlanCatalog interface {
 
 type TenantReader interface {
 	GetTenant(ctx context.Context, id ids.UUID) (Tenant, error)
+	// ListTenants pages the customers: the platform tenant is not one of them.
 	ListTenants(ctx context.Context, after ids.UUID, limit int) ([]Tenant, error)
 	ListLiveTenantIDs(ctx context.Context) ([]ids.UUID, error)
 }
@@ -61,11 +64,22 @@ type PublishedVersion struct {
 	Removed  bool
 }
 
+// RecordedVersion is the version a tenant has in the database, published or not. Queued says the relay is still going
+// to publish it, so it is late and not lost.
+type RecordedVersion struct {
+	TenantID ids.UUID
+	Version  int64
+	Removed  bool
+	Queued   bool
+}
+
 // RegistryPublication is the database side of kanri.tenant.v1: one writer at a time, through a lock.
 type RegistryPublication interface {
 	// RunLocked runs fn holding the publication lock; ok is false when another replica holds it.
 	RunLocked(ctx context.Context, fn func(ctx context.Context) error) (ok bool, err error)
-	HasPendingEvents(ctx context.Context) (bool, error)
+	// HasUnpublishedTenants reports a tenant whose record in the topic is behind the database.
+	HasUnpublishedTenants(ctx context.Context) (bool, error)
+	ListRecordedVersions(ctx context.Context) ([]RecordedVersion, error)
 	ListPublishedVersions(ctx context.Context) ([]PublishedVersion, error)
 	ListDueRemovals(ctx context.Context, now time.Time) ([]ids.UUID, error)
 	MarkRemoved(ctx context.Context, id ids.UUID, now time.Time) error

@@ -19,6 +19,9 @@ const (
 	// RetentionAfterClose is how long the data of a closed tenant is kept, exportable, before it is erased (ADR 09, U4).
 	RetentionAfterClose = 90 * 24 * time.Hour
 
+	// PlatformName is the customer of the license of our own SaaS.
+	PlatformName = "Kumi"
+
 	ReasonPayment = "payment"
 	ReasonFraud   = "fraud"
 	ReasonRequest = "request"
@@ -46,20 +49,25 @@ type Identity struct {
 }
 
 type Tenant struct {
-	ID           ids.UUID                       `json:"id"`
-	Name         string                         `json:"name"`
-	Status       tenancy.Status                 `json:"status"`
-	StatusReason *string                        `json:"status_reason,omitempty"`
-	Version      int64                          `json:"version"`
-	Plan         registry.PlanRef               `json:"plan"`
-	Overrides    commercial.Overrides           `json:"overrides"`
-	Products     map[string]tenancy.Entitlement `json:"products"`
-	Identity     Identity                       `json:"identity"`
-	ClosedAt     *time.Time                     `json:"closed_at,omitempty"`
-	PurgeAfter   *time.Time                     `json:"purge_after,omitempty"`
-	RemovedAt    *time.Time                     `json:"removed_at,omitempty"`
-	CreatedAt    time.Time                      `json:"created_at"`
-	UpdatedAt    time.Time                      `json:"updated_at"`
+	ID           ids.UUID       `json:"id"`
+	Name         string         `json:"name"`
+	Kind         tenancy.Kind   `json:"kind"`
+	Status       tenancy.Status `json:"status"`
+	StatusReason *string        `json:"status_reason,omitempty"`
+	Version      int64          `json:"version"`
+	// Plan is nil only in the platform tenant, which has no contract.
+	Plan           *registry.PlanRef              `json:"plan,omitempty"`
+	ContractEndsOn *Date                          `json:"contract_ends_on,omitempty"`
+	Overrides      commercial.Overrides           `json:"overrides"`
+	Products       map[string]tenancy.Entitlement `json:"products"`
+	// Extensions has the limits of the contract and the switch of the customer. Only SwitchExtension moves the switch.
+	Extensions map[string]registry.Extension `json:"extensions"`
+	Identity   Identity                      `json:"identity"`
+	ClosedAt   *time.Time                    `json:"closed_at,omitempty"`
+	PurgeAfter *time.Time                    `json:"purge_after,omitempty"`
+	RemovedAt  *time.Time                    `json:"removed_at,omitempty"`
+	CreatedAt  time.Time                     `json:"created_at"`
+	UpdatedAt  time.Time                     `json:"updated_at"`
 }
 
 func ValidateName(name string) error {
@@ -69,15 +77,63 @@ func ValidateName(name string) error {
 	return nil
 }
 
-// NewTenant starts in provisioning: products refuse it until Kagi confirms the organization.
-func NewTenant(id ids.UUID, name string, plan commercial.PlanVersion, overrides commercial.Overrides, now time.Time) Tenant {
-	t := Tenant{
-		ID: id, Name: strings.TrimSpace(name), Status: tenancy.StatusProvisioning, Version: 1,
-		Plan: registry.PlanRef{ID: plan.PlanID, Version: plan.Version}, Overrides: overrides,
-		Products: commercial.ResolveEntitlements(plan, overrides), CreatedAt: now, UpdatedAt: now,
+// Contract is what an operator agrees with a customer.
+type Contract struct {
+	Plan      commercial.PlanVersion
+	Overrides commercial.Overrides
+	EndsOn    *Date
+}
+
+// Validate refuses an installation of the customer without an end date, since the license takes its term from it.
+func (c Contract) Validate(kind tenancy.Kind) error {
+	if kind == tenancy.KindBYOC && c.EndsOn == nil {
+		return errs.New(errs.InvalidField, "contract_ends_on is required for a byoc tenant")
 	}
+	return commercial.ValidateOverrides(c.Overrides, c.Plan)
+}
+
+func ValidateKind(kind tenancy.Kind) error {
+	if kind != tenancy.KindSaaS && kind != tenancy.KindBYOC {
+		return errs.Newf(errs.InvalidField, "kind must be saas or byoc, not %q", kind)
+	}
+	return nil
+}
+
+// NewTenant starts in provisioning: products refuse it until Kagi confirms the organization.
+func NewTenant(id ids.UUID, name string, kind tenancy.Kind, contract Contract, now time.Time) Tenant {
+	t := Tenant{ID: id, Name: strings.TrimSpace(name), Kind: kind, Status: tenancy.StatusProvisioning, Version: 1, CreatedAt: now, UpdatedAt: now}
+	t.applyContract(contract)
+	t.startExtensions(now)
 	t.requestIdentity(now)
 	return t
+}
+
+// NewPlatformTenant is Kumi itself (ADR 39 section 6): active from the start, without a contract and with the identity
+// already applied, because Kagi refuses the state of its own platform tenant.
+func NewPlatformTenant(id ids.UUID, now time.Time) Tenant {
+	return Tenant{
+		ID: id, Name: PlatformName, Kind: tenancy.KindPlatform, Status: tenancy.StatusActive, Version: 1,
+		Products:   map[string]tenancy.Entitlement{},
+		Extensions: map[string]registry.Extension{commercial.ExtensionKiroku: buildAlwaysOn()},
+		Identity:   Identity{DesiredVersion: 1, AppliedVersion: 1, NextAttemptAt: now},
+		CreatedAt:  now, UpdatedAt: now,
+	}
+}
+
+func (t *Tenant) applyContract(contract Contract) {
+	t.Plan = &registry.PlanRef{ID: contract.Plan.PlanID, Version: contract.Plan.Version}
+	t.Overrides = contract.Overrides
+	t.ContractEndsOn = contract.EndsOn
+	t.Products = commercial.ResolveEntitlements(contract.Plan, contract.Overrides)
+	t.Extensions = t.limitExtensions(commercial.ResolveExtensionTerms(contract.Plan))
+}
+
+// checkManageable refuses the platform tenant, which has no contract nor lifecycle.
+func (t Tenant) checkManageable() error {
+	if t.Kind == tenancy.KindPlatform {
+		return errs.New(ErrTenantKindNotSupported, "the platform tenant has no contract nor lifecycle")
+	}
+	return nil
 }
 
 func (t *Tenant) bump(now time.Time) {
@@ -123,6 +179,9 @@ func (t *Tenant) Suspend(reason string, now time.Time) error {
 	if err := ValidateReason(reason); err != nil {
 		return err
 	}
+	if err := t.checkManageable(); err != nil {
+		return err
+	}
 	if t.Status != tenancy.StatusActive {
 		return invalidTransition(*t, "suspend")
 	}
@@ -134,6 +193,9 @@ func (t *Tenant) Suspend(reason string, now time.Time) error {
 }
 
 func (t *Tenant) Reactivate(now time.Time) error {
+	if err := t.checkManageable(); err != nil {
+		return err
+	}
 	if t.Status != tenancy.StatusSuspended {
 		return invalidTransition(*t, "reactivate")
 	}
@@ -145,6 +207,9 @@ func (t *Tenant) Reactivate(now time.Time) error {
 }
 
 func (t *Tenant) CheckClosable() error {
+	if err := t.checkManageable(); err != nil {
+		return err
+	}
 	if t.Status != tenancy.StatusActive && t.Status != tenancy.StatusSuspended {
 		return invalidTransition(*t, "close")
 	}
@@ -165,34 +230,51 @@ func (t *Tenant) Close(reason string, now time.Time) error {
 	return nil
 }
 
-// ChangeContract points the tenant to another plan version or exceptions. It reports whether what the products see
-// changed; Kagi only follows the product names.
-func (t *Tenant) ChangeContract(plan commercial.PlanVersion, overrides commercial.Overrides, now time.Time) (bool, error) {
+// ChangeContract points the tenant to another plan version, exceptions or end date. It reports whether what the
+// products see changed; Kagi only follows the names. The switches of the extensions are the customer's and stay.
+func (t *Tenant) ChangeContract(contract Contract, now time.Time) (bool, error) {
+	if err := t.checkManageable(); err != nil {
+		return false, err
+	}
 	if t.Status == tenancy.StatusClosed {
 		return false, invalidTransition(*t, "change the contract of")
 	}
-	products := commercial.ResolveEntitlements(plan, overrides)
-	namesChanged := !slices.Equal(commercial.ListProductNames(products), commercial.ListProductNames(t.Products))
-	changed := !reflect.DeepEqual(products, t.Products)
-	t.Plan = registry.PlanRef{ID: plan.PlanID, Version: plan.Version}
-	t.Overrides = overrides
-	t.Products = products
+	if err := contract.Validate(t.Kind); err != nil {
+		return false, err
+	}
+	before := *t
+	t.applyContract(contract)
 	t.UpdatedAt = now
+	changed := !reflect.DeepEqual(before.Products, t.Products) || !reflect.DeepEqual(before.Extensions, t.Extensions)
 	if changed {
 		t.Version++
 	}
-	if namesChanged {
+	if !slices.Equal(before.listIdentityProducts(), t.listIdentityProducts()) {
 		t.requestIdentity(now)
 	}
 	return changed, nil
 }
 
-// BuildRecord is what the products see: the body of every kanri.tenant.* event and of the BYOC file.
+// BuildRecord is what our products see, the body of every kanri.tenant.* event. A tenant that runs elsewhere, or that
+// is Kumi itself, has here only the trail of its account (ADR 39 section 6, ADR 41 section 7).
 func (t Tenant) BuildRecord() registry.Record {
-	plan := t.Plan
+	record := registry.Record{
+		TenantID: t.ID, Version: t.Version, Status: t.Status, StatusReason: t.StatusReason, Kind: t.Kind,
+		Products: maps.Clone(t.Products), Extensions: maps.Clone(t.Extensions), Plan: t.Plan, UpdatedAt: t.UpdatedAt,
+	}
+	if t.Kind != tenancy.KindSaaS {
+		record.Products = map[string]tenancy.Entitlement{}
+		record.Extensions = map[string]registry.Extension{commercial.ExtensionKiroku: buildAlwaysOn()}
+	}
+	return record
+}
+
+// BuildFileRecord is the entry of the tenants.json of an installation of the customer. It has no kind: with byoc in it,
+// the products there would skip the tenant.
+func (t Tenant) BuildFileRecord() registry.Record {
 	return registry.Record{
 		TenantID: t.ID, Version: t.Version, Status: t.Status, StatusReason: t.StatusReason,
-		Products: maps.Clone(t.Products), Plan: &plan, UpdatedAt: t.UpdatedAt,
+		Products: maps.Clone(t.Products), Extensions: maps.Clone(t.Extensions), Plan: t.Plan, UpdatedAt: t.UpdatedAt,
 	}
 }
 
@@ -205,7 +287,18 @@ type IdentityState struct {
 }
 
 func (t Tenant) BuildIdentityState() IdentityState {
-	return IdentityState{TenantID: t.ID, Status: t.Status, Products: commercial.ListProductNames(t.Products), Version: t.Identity.DesiredVersion}
+	return IdentityState{TenantID: t.ID, Status: t.Status, Products: t.listIdentityProducts(), Version: t.Identity.DesiredVersion}
+}
+
+// listIdentityProducts is the products and the extensions the tenant may use in our environment, on or off: a switch
+// changes neither the profiles nor the scopes in Kagi (ADR 41 section 1).
+func (t Tenant) listIdentityProducts() []string {
+	if t.Kind == tenancy.KindBYOC {
+		return []string{commercial.ExtensionKiroku}
+	}
+	names := append(commercial.ListProductNames(t.Products), commercial.Extensions...)
+	slices.Sort(names)
+	return names
 }
 
 // MarkIdentityApplied records that Kagi applied version. A provisioning tenant whose organization now exists becomes

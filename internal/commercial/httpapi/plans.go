@@ -36,10 +36,11 @@ type PlanBody struct {
 }
 
 type VersionBody struct {
-	PlanID    string                         `json:"plan_id" doc:"Plan id"`
-	Version   int                            `json:"version" doc:"Version, never changed once created"`
-	Products  map[string]domain.ProductTerms `json:"products" doc:"Terms per product"`
-	CreatedAt time.Time                      `json:"created_at" doc:"When the version was created"`
+	PlanID     string                           `json:"plan_id" doc:"Plan id"`
+	Version    int                              `json:"version" doc:"Version, never changed once created"`
+	Products   map[string]domain.ProductTerms   `json:"products" doc:"Terms per product sold"`
+	Extensions map[string]domain.ExtensionTerms `json:"extensions" doc:"Limits per extension; an extension not listed has none"`
+	CreatedAt  time.Time                        `json:"created_at" doc:"When the version was created"`
 }
 
 func toPlanBody(p domain.Plan) PlanBody {
@@ -47,7 +48,7 @@ func toPlanBody(p domain.Plan) PlanBody {
 }
 
 func toVersionBody(v domain.PlanVersion) VersionBody {
-	return VersionBody{PlanID: v.PlanID, Version: v.Version, Products: v.Products, CreatedAt: v.CreatedAt}
+	return VersionBody{PlanID: v.PlanID, Version: v.Version, Products: v.Products, Extensions: v.Extensions, CreatedAt: v.CreatedAt}
 }
 
 type CreatePlanInput struct {
@@ -70,7 +71,8 @@ type CreateVersionInput struct {
 	PlanPathInput
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"1" maxLength:"255" doc:"Unique key of the request"`
 	Body           struct {
-		Products map[string]domain.ProductTerms `json:"products" doc:"Terms per product"`
+		Products   map[string]domain.ProductTerms   `json:"products" doc:"Terms per product sold; an extension is refused here"`
+		Extensions map[string]domain.ExtensionTerms `json:"extensions,omitempty" doc:"Limits per extension (kiroku, nagare). The customer turns them on and off, not the plan"`
 	}
 }
 
@@ -95,12 +97,13 @@ var idempotencyErrors = []errs.Definition{errs.IdempotencyKeyRequired, errs.Idem
 
 var pagePlans = httpkit.PageLabel{EN: "Plans", PT: "Planos"}
 
-// ListScopes is every scope the plan operations require; plans are managed only from the platform tenant (ADR 32).
+// ListScopes is every scope the plan operations require; plans are managed only from the platform tenant (ADR 32), and
+// written only by a person with a recent second factor (ADR 40).
 func ListScopes() []httpkit.ScopeDeclaration {
-	platformOnly := []string{httpkit.MarkPlatformOnly}
 	return []httpkit.ScopeDeclaration{
-		{Name: ScopeRead, Description: "Read plans and their versions", Label: pagePlans, Marks: platformOnly},
-		{Name: ScopeWrite, Description: "Create plans and their versions", Label: pagePlans, Marks: platformOnly},
+		{Name: ScopeRead, Description: "Read plans and their versions", Label: pagePlans, Marks: []string{httpkit.MarkPlatformOnly}},
+		{Name: ScopeWrite, Description: "Create plans and their versions", Label: pagePlans,
+			Marks: []string{httpkit.MarkPlatformOnly, httpkit.MarkFreshMFA}},
 	}
 }
 
@@ -111,13 +114,13 @@ func (h Handlers) Register(api huma.API) {
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "createPlan", Method: http.MethodPost, Path: "/v1/plans", Tags: []string{"Plans"},
-		Summary: "Create a plan", DefaultStatus: http.StatusCreated, Description: "Creates a plan without versions.",
+		Summary: "Create a plan", DefaultStatus: http.StatusCreated, Description: "Creates a plan without versions. Needs multi-factor authentication in the last 10 minutes, and refuses apps.",
 	}, ScopeWrite, "write"), append(writeErrors, domain.ErrPlanExists)...), h.createPlan)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "createPlanVersion", Method: http.MethodPost, Path: "/v1/plans/{plan_id}/versions", Tags: []string{"Plans"},
 		Summary: "Create a plan version", DefaultStatus: http.StatusCreated,
-		Description: "Adds the next version of the plan. A version never changes; contracts point to one.",
+		Description: "Adds the next version of the plan. A version never changes; contracts point to one. Needs multi-factor authentication in the last 10 minutes, and refuses apps.",
 	}, ScopeWrite, "write"), append(writeErrors, domain.ErrPlanNotFound)...), h.createPlanVersion)
 
 	huma.Register(api, apierr.Declare(httpkit.NewOperation(huma.Operation{
@@ -156,7 +159,8 @@ func (h Handlers) createPlanVersion(ctx context.Context, in *CreateVersionInput)
 	if err != nil {
 		return nil, err
 	}
-	v, err := h.CreatePlanVersion.Execute(ctx, command.CreatePlanVersionInput{Request: req, Actor: actor, PlanID: in.PlanID, Products: in.Body.Products})
+	v, err := h.CreatePlanVersion.Execute(ctx, command.CreatePlanVersionInput{Request: req, Actor: actor, PlanID: in.PlanID,
+		Products: in.Body.Products, Extensions: in.Body.Extensions})
 	if err != nil {
 		return nil, err
 	}

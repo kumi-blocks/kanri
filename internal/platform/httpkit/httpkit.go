@@ -56,6 +56,7 @@ func NewConfig() huma.Config {
 	config.Tags = []*huma.Tag{
 		{Name: "Tenants", Description: "Tenants and their lifecycle."},
 		{Name: "Registry", Description: "The tenant registry the products read."},
+		{Name: "Extensions", Description: "Nagare and Kiroku, turned on and off by the customer."},
 		{Name: "Plans", Description: "Plans and their immutable versions."},
 	}
 	config.DocsPath = ""
@@ -188,7 +189,7 @@ func (c Caller) RequireCustomer(ctx context.Context) (audit.Actor, error) {
 		return actor, err
 	}
 	if actor.TenantID == c.Platform {
-		return actor, errs.New(ErrCustomerTokenRequired, "the platform tenant has no tenant record")
+		return actor, errs.New(ErrCustomerTokenRequired, "only a customer reads or changes its own tenant here")
 	}
 	return actor, nil
 }

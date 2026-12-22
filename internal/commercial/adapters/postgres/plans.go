@@ -59,12 +59,17 @@ func (s *Store) readPlan(ctx context.Context, id, lock string) (domain.Plan, err
 }
 
 func (s *Store) InsertPlanVersion(ctx context.Context, v domain.PlanVersion) error {
-	raw, err := json.Marshal(v.Products)
+	products, err := json.Marshal(v.Products)
 	if err != nil {
 		return fmt.Errorf("postgres: encode plan products: %w", err)
 	}
+	extensions, err := json.Marshal(v.Extensions)
+	if err != nil {
+		return fmt.Errorf("postgres: encode plan extensions: %w", err)
+	}
 	q := s.db.ReadQuerier(ctx)
-	if _, err = q.Exec(ctx, `INSERT INTO plan_versions (plan_id, version, products, created_at) VALUES ($1, $2, $3, $4)`, v.PlanID, v.Version, raw, v.CreatedAt); err != nil {
+	if _, err = q.Exec(ctx, `INSERT INTO plan_versions (plan_id, version, products, extensions, created_at) VALUES ($1, $2, $3, $4, $5)`,
+		v.PlanID, v.Version, products, extensions, v.CreatedAt); err != nil {
 		return fmt.Errorf("postgres: insert plan version: %w", err)
 	}
 	if _, err = q.Exec(ctx, `UPDATE plans SET latest_version = $2 WHERE id = $1`, v.PlanID, v.Version); err != nil {
@@ -78,7 +83,7 @@ func (s *Store) GetPlan(ctx context.Context, id string) (domain.Plan, []domain.P
 	if err != nil {
 		return p, nil, err
 	}
-	rows, err := s.db.ReadQuerier(ctx).Query(ctx, `SELECT plan_id, version, products, created_at FROM plan_versions WHERE plan_id = $1 ORDER BY version`, id)
+	rows, err := s.db.ReadQuerier(ctx).Query(ctx, `SELECT plan_id, version, products, extensions, created_at FROM plan_versions WHERE plan_id = $1 ORDER BY version`, id)
 	if err != nil {
 		return p, nil, fmt.Errorf("postgres: list plan versions: %w", err)
 	}
@@ -105,7 +110,7 @@ func (s *Store) ListPlans(ctx context.Context) ([]domain.Plan, error) {
 }
 
 func (s *Store) GetPlanVersion(ctx context.Context, id string, version int) (domain.PlanVersion, error) {
-	rows, err := s.db.ReadQuerier(ctx).Query(ctx, `SELECT plan_id, version, products, created_at FROM plan_versions WHERE plan_id = $1 AND version = $2`, id, version)
+	rows, err := s.db.ReadQuerier(ctx).Query(ctx, `SELECT plan_id, version, products, extensions, created_at FROM plan_versions WHERE plan_id = $1 AND version = $2`, id, version)
 	if err != nil {
 		return domain.PlanVersion{}, fmt.Errorf("postgres: read plan version: %w", err)
 	}
@@ -121,9 +126,9 @@ func (s *Store) GetPlanVersion(ctx context.Context, id string, version int) (dom
 
 func scanVersion(row pgx.CollectableRow) (domain.PlanVersion, error) {
 	var v domain.PlanVersion
-	var raw []byte
-	if err := row.Scan(&v.PlanID, &v.Version, &raw, &v.CreatedAt); err != nil {
+	var products, extensions []byte
+	if err := row.Scan(&v.PlanID, &v.Version, &products, &extensions, &v.CreatedAt); err != nil {
 		return v, err
 	}
-	return v, json.Unmarshal(raw, &v.Products)
+	return v, errors.Join(json.Unmarshal(products, &v.Products), json.Unmarshal(extensions, &v.Extensions))
 }

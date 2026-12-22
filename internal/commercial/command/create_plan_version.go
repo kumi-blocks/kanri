@@ -11,10 +11,11 @@ import (
 )
 
 type CreatePlanVersionInput struct {
-	Request  idempotency.Request
-	Actor    audit.Actor
-	PlanID   string
-	Products map[string]domain.ProductTerms
+	Request    idempotency.Request
+	Actor      audit.Actor
+	PlanID     string
+	Products   map[string]domain.ProductTerms
+	Extensions map[string]domain.ExtensionTerms
 }
 
 type CreatePlanVersionDeps struct {
@@ -37,12 +38,18 @@ func (uc *CreatePlanVersion) Execute(ctx context.Context, in CreatePlanVersionIn
 	if err := domain.ValidateProducts(in.Products); err != nil {
 		return domain.PlanVersion{}, err
 	}
+	if err := domain.ValidateExtensions(in.Extensions); err != nil {
+		return domain.PlanVersion{}, err
+	}
+	if in.Extensions == nil {
+		in.Extensions = map[string]domain.ExtensionTerms{}
+	}
 	return idempotency.Run(ctx, uc.deps.Idempotency, in.Request, func(ctx context.Context) (domain.PlanVersion, error) {
 		plan, err := uc.deps.Plans.LockPlan(ctx, in.PlanID)
 		if err != nil {
 			return domain.PlanVersion{}, err
 		}
-		version := domain.PlanVersion{PlanID: plan.ID, Version: plan.LatestVersion + 1, Products: in.Products, CreatedAt: uc.deps.Clock.Now()}
+		version := domain.PlanVersion{PlanID: plan.ID, Version: plan.LatestVersion + 1, Products: in.Products, Extensions: in.Extensions, CreatedAt: uc.deps.Clock.Now()}
 		if err := uc.deps.Plans.InsertPlanVersion(ctx, version); err != nil {
 			return version, err
 		}

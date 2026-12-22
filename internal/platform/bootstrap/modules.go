@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
@@ -26,8 +27,8 @@ import (
 // ListCatalog is every code Kanri answers besides the chain ones; the contract test fails when a route declares none.
 func ListCatalog() []errs.Definition {
 	return []errs.Definition{
-		httpkit.ErrPlatformTenantRequired, domain.ErrInvalidTransition, domain.ErrMFARequired, domain.ErrCloseNotApproved,
-		domain.ErrTenantNotFound, commercial.ErrPlanNotFound, commercial.ErrPlanExists, httpkit.ErrCustomerTokenRequired,
+		httpkit.ErrPlatformTenantRequired, domain.ErrInvalidTransition, domain.ErrCloseNotApproved,
+		domain.ErrTenantNotFound, domain.ErrTenantKindNotSupported, commercial.ErrPlanNotFound, commercial.ErrPlanExists, httpkit.ErrCustomerTokenRequired,
 		errs.IdempotencyKeyRequired, errs.IdempotencyKeyReused, errs.IdempotencyInProgress, errs.InvalidField, errs.InvalidCursor,
 		errs.Conflict,
 	}
@@ -71,7 +72,9 @@ func BuildRoutes(m *Modules, platform ids.UUID) []httpkit.Register {
 		ApproveClose:      tenantscmd.NewApproveClose(l),
 		ChangeContract:    tenantscmd.NewChangeContract(tenantscmd.ChangeContractDeps{LifecycleDeps: l, Plans: m.Plans}),
 		RepublishRegistry: tenantscmd.NewRepublishRegistry(tenantscmd.RepublishRegistryDeps{LifecycleDeps: l, Reader: m.Tenants}),
+		SwitchExtension:   tenantscmd.NewSwitchExtension(l),
 		Tenants:           tenantsq.NewTenants(m.Tenants),
+		Clock:             m.Clock,
 	}
 	plans := commercialapi.Handlers{
 		Caller:            caller,
@@ -80,6 +83,11 @@ func BuildRoutes(m *Modules, platform ids.UUID) []httpkit.Register {
 		Plans:             commercialq.NewPlans(m.Plans),
 	}
 	return []httpkit.Register{tenants.Register, plans.Register}
+}
+
+// EnsurePlatformTenant records the tenant of Kumi itself, which every start needs.
+func (m *Modules) EnsurePlatformTenant(ctx context.Context, platform ids.UUID) error {
+	return tenantscmd.NewEnsurePlatformTenant(tenantscmd.EnsurePlatformTenantDeps{LifecycleDeps: m.Lifecycle, UnitOfWork: m.DB}).Execute(ctx, platform)
 }
 
 // ExportSpec is the OpenAPI document Kanri serves.

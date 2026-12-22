@@ -29,9 +29,6 @@ func NewSuspendTenant(deps LifecycleDeps) *SuspendTenant {
 // Execute suspends in the same transaction that writes the event, so the products refuse the tenant in seconds even
 // when Kagi is down (ADR 09 section 3).
 func (uc *SuspendTenant) Execute(ctx context.Context, in SuspendTenantInput) (domain.Tenant, error) {
-	if err := requireMFA(in.Actor); err != nil {
-		return domain.Tenant{}, err
-	}
 	if err := domain.ValidateReason(in.Reason); err != nil {
 		return domain.Tenant{}, err
 	}

@@ -28,9 +28,6 @@ func NewRequestClose(deps LifecycleDeps) *RequestClose {
 
 // Execute is the first of the two operators: it opens a request that a second operator approves within 24 h.
 func (uc *RequestClose) Execute(ctx context.Context, in RequestCloseInput) (domain.CloseRequest, error) {
-	if err := requireMFA(in.Actor); err != nil {
-		return domain.CloseRequest{}, err
-	}
 	return idempotency.Run(ctx, uc.deps.Idempotency, in.Request, func(ctx context.Context) (domain.CloseRequest, error) {
 		t, err := uc.deps.Tenants.LockTenant(ctx, in.TenantID)
 		if err != nil {

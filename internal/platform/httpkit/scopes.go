@@ -1,12 +1,16 @@
 package httpkit
 
-import "github.com/danielgtaylor/huma/v2"
+import (
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
+)
 
 const (
 	ScopesKey = "x-kumi-scopes"
 	Module    = "kanri"
 
-	MarkStepUp       = "step_up"
+	// MarkFreshMFA asks for a person with a second factor in the last 10 minutes; kumi-auth enforces it (ADR 40).
+	MarkFreshMFA     = auth.MarkFreshMFA
 	MarkPlatformOnly = "platform_only"
 )
 

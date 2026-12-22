@@ -12,33 +12,37 @@ import (
 	"github.com/kumi-blocks/kanri/internal/tenants/domain"
 )
 
+// freshMFA ends the description of every operation whose scope is marked fresh_mfa.
+const freshMFA = "Needs multi-factor authentication in the last 10 minutes, and refuses apps."
+
 func lifecycleErrors(extra ...errs.Definition) []errs.Definition {
 	defs := make([]errs.Definition, 0, 5+len(idempotencyErrors)+len(extra))
-	defs = append(defs, httpkit.ErrPlatformTenantRequired, domain.ErrMFARequired, domain.ErrTenantNotFound, domain.ErrInvalidTransition, errs.InvalidField)
+	defs = append(defs, httpkit.ErrPlatformTenantRequired, domain.ErrTenantNotFound, domain.ErrInvalidTransition,
+		domain.ErrTenantKindNotSupported, errs.InvalidField)
 	return append(append(defs, idempotencyErrors...), extra...)
 }
 
 func (h Handlers) registerLifecycle(api huma.API) {
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "suspendTenant", Method: http.MethodPost, Path: "/v1/tenants/{tenant_id}/suspend", Tags: []string{"Tenants"},
-		Summary: "Suspend a tenant", Description: "Every product refuses the tenant's requests until it is reactivated. Needs a token with amr mfa.",
+		Summary: "Suspend a tenant", Description: "Every product refuses the tenant's requests until it is reactivated. " + freshMFA,
 	}, ScopeLifecycle, "write"), lifecycleErrors()...), h.suspendTenant)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "reactivateTenant", Method: http.MethodPost, Path: "/v1/tenants/{tenant_id}/reactivate", Tags: []string{"Tenants"},
-		Summary: "Reactivate a tenant", Description: "Brings a suspended tenant back. Needs a token with amr mfa.",
+		Summary: "Reactivate a tenant", Description: "Brings a suspended tenant back. " + freshMFA,
 	}, ScopeLifecycle, "write"), lifecycleErrors()...), h.reactivateTenant)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "requestTenantClose", Method: http.MethodPost, Path: "/v1/tenants/{tenant_id}/close", Tags: []string{"Tenants"},
 		Summary: "Ask to close a tenant", DefaultStatus: http.StatusAccepted,
-		Description: "Records the first of the two operators who close a tenant; another operator approves within 24 hours. Needs a token with amr mfa.",
+		Description: "Records the first of the two operators who close a tenant; another operator approves within 24 hours. " + freshMFA,
 	}, ScopeLifecycle, "write"), lifecycleErrors(errs.Conflict)...), h.requestClose)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "approveTenantClose", Method: http.MethodPost, Path: "/v1/tenants/{tenant_id}/close/approve", Tags: []string{"Tenants"},
 		Summary:     "Approve closing a tenant",
-		Description: "Closes the tenant when an operator other than the one who asked approves. The tenant leaves the registry 90 days later. Needs a token with amr mfa.",
+		Description: "Closes the tenant when an operator other than the one who asked approves. The tenant leaves the registry 90 days later. " + freshMFA,
 	}, ScopeLifecycle, "write"), lifecycleErrors(domain.ErrCloseNotApproved)...), h.approveClose)
 }
 
@@ -59,7 +63,7 @@ func (h Handlers) suspendTenant(ctx context.Context, in *SuspendInput) (*TenantO
 	if err != nil {
 		return nil, err
 	}
-	return &TenantOutput{Body: toBody(t)}, nil
+	return &TenantOutput{Body: h.toBody(t)}, nil
 }
 
 func (h Handlers) reactivateTenant(ctx context.Context, in *ReactivateInput) (*TenantOutput, error) {
@@ -79,7 +83,7 @@ func (h Handlers) reactivateTenant(ctx context.Context, in *ReactivateInput) (*T
 	if err != nil {
 		return nil, err
 	}
-	return &TenantOutput{Body: toBody(t)}, nil
+	return &TenantOutput{Body: h.toBody(t)}, nil
 }
 
 func (h Handlers) requestClose(ctx context.Context, in *CloseInput) (*CloseRequestOutput, error) {
@@ -122,5 +126,5 @@ func (h Handlers) approveClose(ctx context.Context, in *ApproveCloseInput) (*Ten
 	if err != nil {
 		return nil, err
 	}
-	return &TenantOutput{Body: toBody(t)}, nil
+	return &TenantOutput{Body: h.toBody(t)}, nil
 }

@@ -18,6 +18,7 @@ type ChangeContractInput struct {
 	PlanID      string
 	PlanVersion int
 	Overrides   commercial.Overrides
+	EndsOn      *domain.Date
 }
 
 type ChangeContractDeps struct {
@@ -33,26 +34,23 @@ func NewChangeContract(deps ChangeContractDeps) *ChangeContract {
 	return &ChangeContract{deps: deps}
 }
 
-// Execute points the tenant to another plan version or exceptions; the products get entitlements_updated only when
-// what they see changed.
+// Execute points the tenant to another plan version, exceptions or end date; the products get entitlements_updated
+// only when what they see changed.
 func (uc *ChangeContract) Execute(ctx context.Context, in ChangeContractInput) (domain.Tenant, error) {
 	return idempotency.Run(ctx, uc.deps.Idempotency, in.Request, func(ctx context.Context) (domain.Tenant, error) {
 		plan, err := uc.deps.Plans.GetPlanVersion(ctx, in.PlanID, in.PlanVersion)
 		if err != nil {
 			return domain.Tenant{}, err
 		}
-		if err = commercial.ValidateOverrides(in.Overrides, plan); err != nil {
-			return domain.Tenant{}, err
-		}
 		t, err := uc.deps.Tenants.LockTenant(ctx, in.TenantID)
 		if err != nil {
 			return t, err
 		}
-		changed, err := t.ChangeContract(plan, in.Overrides, uc.deps.Clock.Now())
+		changed, err := t.ChangeContract(domain.Contract{Plan: plan, Overrides: in.Overrides, EndsOn: in.EndsOn}, uc.deps.Clock.Now())
 		if err != nil {
 			return t, err
 		}
-		c := change{action: "tenant.contract_changed", details: map[string]any{"plan_id": plan.PlanID, "plan_version": plan.Version}}
+		c := change{action: "tenant.contract_changed", details: describeContract(t)}
 		if changed {
 			c.event = domain.EventEntitlementsUpdated
 		}

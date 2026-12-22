@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
-	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
 
 	"github.com/kumi-blocks/kanri/internal/tenants/domain"
 )
@@ -48,14 +47,4 @@ func (q *Tenants) ListTenants(ctx context.Context, after ids.UUID, limit int) (P
 		page.Next = &next
 	}
 	return page, nil
-}
-
-// BuildRegistryFile is the TENANCY_FEED=file content for an installation that cannot read the topic (BYOC): the
-// record of one tenant, in the format of kanri.tenant.v1.
-func (q *Tenants) BuildRegistryFile(ctx context.Context, id ids.UUID) ([]registry.Record, error) {
-	t, err := q.reader.GetTenant(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return []registry.Record{t.BuildRecord()}, nil
 }

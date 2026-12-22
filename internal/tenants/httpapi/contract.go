@@ -6,6 +6,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
+	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
 
 	commercial "github.com/kumi-blocks/kanri/internal/commercial/domain"
 	"github.com/kumi-blocks/kanri/internal/platform/httpkit"
@@ -19,14 +20,16 @@ func (h Handlers) registerContract(api huma.API) {
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "createTenant", Method: http.MethodPost, Path: "/v1/tenants", Tags: []string{"Tenants"},
 		Summary: "Create a tenant", DefaultStatus: http.StatusCreated,
-		Description: "Creates the tenant in provisioning with its contract; it becomes active once Kagi has its organization.",
+		Description: "Creates the tenant in provisioning with its contract; it becomes active once Kagi has its organization. " +
+			"It starts with Kiroku on and Nagare off. " + freshMFA,
 	}, ScopeWrite, "write"), writeErrors...), h.createTenant)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "changeTenantContract", Method: http.MethodPut, Path: "/v1/tenants/{tenant_id}/contract", Tags: []string{"Tenants"},
-		Summary:     "Change the contract of a tenant",
-		Description: "Points the tenant to another plan version or other exceptions, and publishes the new entitlements when they change.",
-	}, ScopeWrite, "write"), append(writeErrors, domain.ErrTenantNotFound, domain.ErrInvalidTransition)...), h.changeContract)
+		Summary: "Change the contract of a tenant",
+		Description: "Points the tenant to another plan version, exceptions or end date, and publishes the new entitlements when they change. " +
+			"The kind and the extensions stay as they are. " + freshMFA,
+	}, ScopeWrite, "write"), append(writeErrors, domain.ErrTenantNotFound, domain.ErrInvalidTransition, domain.ErrTenantKindNotSupported)...), h.changeContract)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "republishRegistry", Method: http.MethodPost, Path: "/v1/registry/republish", Tags: []string{"Registry"},
@@ -44,12 +47,16 @@ func (h Handlers) createTenant(ctx context.Context, in *CreateTenantInput) (*Ten
 	if err != nil {
 		return nil, err
 	}
-	t, err := h.CreateTenant.Execute(ctx, command.CreateTenantInput{Request: req, Actor: actor, Name: in.Body.Name,
-		PlanID: in.Body.PlanID, PlanVersion: in.Body.PlanVersion, Overrides: in.Body.Overrides})
+	endsOn, err := in.Body.parseEndsOn()
 	if err != nil {
 		return nil, err
 	}
-	return &TenantOutput{Body: toBody(t)}, nil
+	t, err := h.CreateTenant.Execute(ctx, command.CreateTenantInput{Request: req, Actor: actor, Name: in.Body.Name, Kind: tenancy.Kind(in.Body.Kind),
+		PlanID: in.Body.PlanID, PlanVersion: in.Body.PlanVersion, Overrides: in.Body.Overrides, EndsOn: endsOn})
+	if err != nil {
+		return nil, err
+	}
+	return &TenantOutput{Body: h.toBody(t)}, nil
 }
 
 func (h Handlers) changeContract(ctx context.Context, in *ChangeContractInput) (*TenantOutput, error) {
@@ -65,12 +72,16 @@ func (h Handlers) changeContract(ctx context.Context, in *ChangeContractInput) (
 	if err != nil {
 		return nil, err
 	}
-	t, err := h.ChangeContract.Execute(ctx, command.ChangeContractInput{Request: req, Actor: actor, TenantID: id,
-		PlanID: in.Body.PlanID, PlanVersion: in.Body.PlanVersion, Overrides: in.Body.Overrides})
+	endsOn, err := in.Body.parseEndsOn()
 	if err != nil {
 		return nil, err
 	}
-	return &TenantOutput{Body: toBody(t)}, nil
+	t, err := h.ChangeContract.Execute(ctx, command.ChangeContractInput{Request: req, Actor: actor, TenantID: id,
+		PlanID: in.Body.PlanID, PlanVersion: in.Body.PlanVersion, Overrides: in.Body.Overrides, EndsOn: endsOn})
+	if err != nil {
+		return nil, err
+	}
+	return &TenantOutput{Body: h.toBody(t)}, nil
 }
 
 func (h Handlers) republishRegistry(ctx context.Context, in *RepublishInput) (*RepublishOutput, error) {

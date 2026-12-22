@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
@@ -22,12 +23,12 @@ import (
 )
 
 const (
-	ScopeRead      = "kanri:tenants:read"
-	ScopeWrite     = "kanri:tenants:write"
-	ScopeLifecycle = "kanri:tenants:lifecycle"
-	ScopeRegistry  = "kanri:registry:write"
-	ScopeLicenses  = "kanri:licenses:read"
-	ScopeSelf      = "kanri:tenant:read"
+	ScopeRead       = "kanri:tenants:read"
+	ScopeWrite      = "kanri:tenants:write"
+	ScopeLifecycle  = "kanri:tenants:lifecycle"
+	ScopeRegistry   = "kanri:registry:write"
+	ScopeExtensions = "kanri:extensions:write"
+	ScopeSelf       = "kanri:tenant:read"
 )
 
 type Handlers struct {
@@ -39,23 +40,28 @@ type Handlers struct {
 	ApproveClose      *command.ApproveClose
 	ChangeContract    *command.ChangeContract
 	RepublishRegistry *command.RepublishRegistry
+	SwitchExtension   *command.SwitchExtension
 	Tenants           *query.Tenants
+	Clock             clock.Clock
 }
 
 type TenantBody struct {
-	ID           string                         `json:"id" doc:"Tenant id"`
-	Name         string                         `json:"name" doc:"Display name"`
-	Status       string                         `json:"status" enum:"provisioning,active,suspended,closed" doc:"Lifecycle state"`
-	StatusReason *string                        `json:"status_reason,omitempty" doc:"Why the tenant is suspended or closed"`
-	Version      int64                          `json:"version" doc:"Version of the tenant record; grows with every change"`
-	Plan         registry.PlanRef               `json:"plan" doc:"Plan version of the contract"`
-	Overrides    commercial.Overrides           `json:"overrides" doc:"Negotiated exceptions per product"`
-	Products     map[string]tenancy.Entitlement `json:"products" doc:"What each contracted product enforces"`
-	Identity     IdentityBody                   `json:"identity" doc:"State of the tenant in Kagi"`
-	ClosedAt     *time.Time                     `json:"closed_at,omitempty" doc:"When the tenant was closed"`
-	PurgeAfter   *time.Time                     `json:"purge_after,omitempty" doc:"When the tenant leaves the registry"`
-	CreatedAt    time.Time                      `json:"created_at" doc:"When the tenant was created"`
-	UpdatedAt    time.Time                      `json:"updated_at" doc:"When the tenant last changed"`
+	ID             string                         `json:"id" doc:"Tenant id"`
+	Name           string                         `json:"name" doc:"Display name"`
+	Kind           string                         `json:"kind" enum:"saas,byoc,platform" doc:"Customer of our SaaS, customer that runs its own installation, or Kumi itself"`
+	Status         string                         `json:"status" enum:"provisioning,active,suspended,closed" doc:"Lifecycle state"`
+	StatusReason   *string                        `json:"status_reason,omitempty" doc:"Why the tenant is suspended or closed"`
+	Version        int64                          `json:"version" doc:"Version of the tenant record; grows with every change"`
+	Plan           *registry.PlanRef              `json:"plan,omitempty" doc:"Plan version of the contract; absent only in the platform tenant"`
+	ContractEndsOn *string                        `json:"contract_ends_on" format:"date" doc:"Last day of the contract, YYYY-MM-DD"`
+	Overrides      commercial.Overrides           `json:"overrides" doc:"Negotiated exceptions per product"`
+	Products       map[string]tenancy.Entitlement `json:"products" doc:"What each contracted product enforces"`
+	Extensions     map[string]ExtensionBody       `json:"extensions" doc:"State of each extension; only the customer turns them on and off"`
+	Identity       IdentityBody                   `json:"identity" doc:"State of the tenant in Kagi"`
+	ClosedAt       *time.Time                     `json:"closed_at,omitempty" doc:"When the tenant was closed"`
+	PurgeAfter     *time.Time                     `json:"purge_after,omitempty" doc:"When the tenant leaves the registry"`
+	CreatedAt      time.Time                      `json:"created_at" doc:"When the tenant was created"`
+	UpdatedAt      time.Time                      `json:"updated_at" doc:"When the tenant last changed"`
 }
 
 type IdentityBody struct {
@@ -66,14 +72,23 @@ type IdentityBody struct {
 	LastError      string     `json:"last_error,omitempty" doc:"Last error of Kagi"`
 }
 
-func toBody(t domain.Tenant) TenantBody {
-	return TenantBody{
-		ID: t.ID.String(), Name: t.Name, Status: string(t.Status), StatusReason: t.StatusReason, Version: t.Version,
+func (h Handlers) toBody(t domain.Tenant) TenantBody {
+	body := TenantBody{
+		ID: t.ID.String(), Name: t.Name, Kind: string(t.Kind), Status: string(t.Status), StatusReason: t.StatusReason, Version: t.Version,
 		Plan: t.Plan, Overrides: t.Overrides, Products: t.Products, ClosedAt: t.ClosedAt, PurgeAfter: t.PurgeAfter,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		Identity: IdentityBody{DesiredVersion: t.Identity.DesiredVersion, AppliedVersion: t.Identity.AppliedVersion,
 			Attempts: t.Identity.Attempts, PendingSince: t.Identity.PendingSince, LastError: t.Identity.LastError},
+		Extensions: make(map[string]ExtensionBody, len(t.Extensions)),
 	}
+	if t.ContractEndsOn != nil {
+		body.ContractEndsOn = new(string(*t.ContractEndsOn))
+	}
+	now := h.Clock.Now()
+	for name := range t.Extensions {
+		body.Extensions[name] = toExtensionBody(t.DescribeExtension(name, now))
+	}
+	return body
 }
 
 type TenantOutput struct {
@@ -85,15 +100,25 @@ type TenantPathInput struct {
 }
 
 type ContractBody struct {
-	PlanID      string               `json:"plan_id" minLength:"2" maxLength:"63" doc:"Plan id"`
-	PlanVersion int                  `json:"plan_version" minimum:"1" doc:"Plan version"`
-	Overrides   commercial.Overrides `json:"overrides,omitempty" doc:"Negotiated exceptions per product"`
+	PlanID         string               `json:"plan_id" minLength:"2" maxLength:"63" doc:"Plan id"`
+	PlanVersion    int                  `json:"plan_version" minimum:"1" doc:"Plan version"`
+	Overrides      commercial.Overrides `json:"overrides,omitempty" doc:"Negotiated exceptions per product"`
+	ContractEndsOn string               `json:"contract_ends_on,omitempty" format:"date" doc:"Last day of the contract, YYYY-MM-DD; required for a byoc tenant"`
+}
+
+func (b ContractBody) parseEndsOn() (*domain.Date, error) {
+	if b.ContractEndsOn == "" {
+		return nil, nil
+	}
+	date, err := domain.ParseDate(b.ContractEndsOn)
+	return &date, err
 }
 
 type CreateTenantInput struct {
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"1" maxLength:"255" doc:"Unique key of the request"`
 	Body           struct {
 		Name string `json:"name" minLength:"1" maxLength:"200" doc:"Display name"`
+		Kind string `json:"kind,omitempty" enum:"saas,byoc" default:"saas" doc:"byoc is a customer that runs its own installation. It never changes"`
 		ContractBody
 	}
 }
@@ -164,10 +189,6 @@ type RepublishOutput struct {
 	Body command.RepublishRegistryOutput
 }
 
-type RegistryFileOutput struct {
-	Body []registry.Record
-}
-
 func parseTenantID(raw string) (ids.UUID, error) {
 	id, err := ids.Parse(raw)
 	if err != nil {
@@ -183,23 +204,25 @@ func declare(op huma.Operation, defs ...errs.Definition) huma.Operation {
 }
 
 var (
-	pageHome     = httpkit.PageLabel{EN: "Home", PT: "Início"}
-	pageTenants  = httpkit.PageLabel{EN: "Tenants", PT: "Tenants"}
-	pageRegistry = httpkit.PageLabel{EN: "Registry", PT: "Registro"}
-	platformOnly = []string{httpkit.MarkPlatformOnly}
+	pageExtensions = httpkit.PageLabel{EN: "Extensions", PT: "Extensões"}
+	pageHome       = httpkit.PageLabel{EN: "Home", PT: "Início"}
+	pageTenants    = httpkit.PageLabel{EN: "Tenants", PT: "Tenants"}
+	pageRegistry   = httpkit.PageLabel{EN: "Registry", PT: "Registro"}
+	platformOnly   = []string{httpkit.MarkPlatformOnly}
+	operatorFresh  = []string{httpkit.MarkPlatformOnly, httpkit.MarkFreshMFA}
 )
 
-// ListScopes is every scope the tenant operations require, with the marks of ADR 32: the operator scopes are only for
-// the platform tenant, and the lifecycle also asks for step-up.
+// ListScopes is every scope the tenant operations require, with the marks of ADR 32 and ADR 40: the operator
+// scopes are only for the platform tenant, and what changes a tenant asks a person for a recent second factor.
 func ListScopes() []httpkit.ScopeDeclaration {
 	return []httpkit.ScopeDeclaration{
-		{Name: ScopeSelf, Description: "Read your own tenant: its state, plan and contracted products", Label: pageHome},
+		{Name: ScopeSelf, Description: "Read your own tenant: its state, contract, products and extensions", Label: pageHome},
 		{Name: ScopeRead, Description: "Read every tenant, its contract and its state in Kagi", Label: pageTenants, Marks: platformOnly},
-		{Name: ScopeWrite, Description: "Create tenants and change their contract", Label: pageTenants, Marks: platformOnly},
-		{Name: ScopeLifecycle, Description: "Suspend and reactivate tenants and request or approve their closing", Label: pageTenants,
-			Marks: []string{httpkit.MarkPlatformOnly, httpkit.MarkStepUp}},
-		{Name: ScopeLicenses, Description: "Read the registry file of a tenant", Label: pageRegistry, Marks: platformOnly},
+		{Name: ScopeWrite, Description: "Create tenants and change their contract", Label: pageTenants, Marks: operatorFresh},
+		{Name: ScopeLifecycle, Description: "Suspend and reactivate tenants and request or approve their closing", Label: pageTenants, Marks: operatorFresh},
 		{Name: ScopeRegistry, Description: "Publish the tenant registry again", Label: pageRegistry, Marks: platformOnly},
+		{Name: ScopeExtensions, Description: "Turn the extensions of your own tenant on and off", Label: pageExtensions,
+			Marks: []string{httpkit.MarkFreshMFA}},
 	}
 }
 
@@ -209,12 +232,13 @@ func (h Handlers) Register(api huma.API) {
 	h.registerReads(api)
 	h.registerLifecycle(api)
 	h.registerContract(api)
+	h.registerExtensions(api)
 }
 
 func (h Handlers) registerReads(api huma.API) {
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "listTenants", Method: http.MethodGet, Path: "/v1/tenants", Tags: []string{"Tenants"},
-		Summary: "List tenants", Description: "Pages the tenants by id. Removed tenants are not listed.",
+		Summary: "List tenants", Description: "Pages the tenants by id. Removed tenants and the platform tenant are not listed.",
 	}, ScopeRead, "query"), httpkit.ErrPlatformTenantRequired, errs.InvalidCursor), h.listTenants)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
@@ -224,13 +248,8 @@ func (h Handlers) registerReads(api huma.API) {
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "getOwnTenant", Method: http.MethodGet, Path: "/v1/tenant", Tags: []string{"Tenants"},
-		Summary: "Get your tenant", Description: "Answers the tenant of the token: its state, plan and entitlements.",
+		Summary: "Get your tenant", Description: "Answers the tenant of the token: its state, contract, entitlements and extensions.",
 	}, ScopeSelf, "query"), httpkit.ErrCustomerTokenRequired, domain.ErrTenantNotFound), h.readOwnTenant)
-
-	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
-		OperationID: "getRegistryFile", Method: http.MethodGet, Path: "/v1/tenants/{tenant_id}/registry-file", Tags: []string{"Registry"},
-		Summary: "Get the registry file of a tenant", Description: "Answers the tenants.json an installation without the topic reads with TENANCY_FEED=file.",
-	}, ScopeLicenses, "query"), httpkit.ErrPlatformTenantRequired, domain.ErrTenantNotFound, errs.InvalidField), h.readRegistryFile)
 }
 
 func (h Handlers) listTenants(ctx context.Context, in *ListTenantsInput) (*ListTenantsOutput, error) {
@@ -251,7 +270,7 @@ func (h Handlers) listTenants(ctx context.Context, in *ListTenantsInput) (*ListT
 	out := &ListTenantsOutput{}
 	out.Body.Tenants = make([]TenantBody, 0, len(page.Tenants))
 	for _, t := range page.Tenants {
-		out.Body.Tenants = append(out.Body.Tenants, toBody(t))
+		out.Body.Tenants = append(out.Body.Tenants, h.toBody(t))
 	}
 	if page.Next != nil {
 		next := page.Next.String()
@@ -272,7 +291,7 @@ func (h Handlers) readTenant(ctx context.Context, in *TenantPathInput) (*TenantO
 	if err != nil {
 		return nil, err
 	}
-	return &TenantOutput{Body: toBody(t)}, nil
+	return &TenantOutput{Body: h.toBody(t)}, nil
 }
 
 func (h Handlers) readOwnTenant(ctx context.Context, _ *struct{}) (*TenantOutput, error) {
@@ -284,20 +303,5 @@ func (h Handlers) readOwnTenant(ctx context.Context, _ *struct{}) (*TenantOutput
 	if err != nil {
 		return nil, err
 	}
-	return &TenantOutput{Body: toBody(t)}, nil
-}
-
-func (h Handlers) readRegistryFile(ctx context.Context, in *TenantPathInput) (*RegistryFileOutput, error) {
-	if _, err := h.Caller.RequireOperator(ctx); err != nil {
-		return nil, err
-	}
-	id, err := parseTenantID(in.TenantID)
-	if err != nil {
-		return nil, err
-	}
-	records, err := h.Tenants.BuildRegistryFile(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return &RegistryFileOutput{Body: records}, nil
+	return &TenantOutput{Body: h.toBody(t)}, nil
 }

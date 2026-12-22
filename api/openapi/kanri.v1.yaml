@@ -41,6 +41,10 @@ components:
     ContractBody:
       additionalProperties: false
       properties:
+        contract_ends_on:
+          description: Last day of the contract, YYYY-MM-DD; required for a byoc tenant
+          format: date
+          type: string
         overrides:
           additionalProperties:
             $ref: "#/components/schemas/ProductOverride"
@@ -80,6 +84,17 @@ components:
     CreateTenantInputBody:
       additionalProperties: false
       properties:
+        contract_ends_on:
+          description: Last day of the contract, YYYY-MM-DD; required for a byoc tenant
+          format: date
+          type: string
+        kind:
+          default: saas
+          description: byoc is a customer that runs its own installation. It never changes
+          enum:
+            - saas
+            - byoc
+          type: string
         name:
           description: Display name
           maxLength: 200
@@ -108,10 +123,15 @@ components:
     CreateVersionInputBody:
       additionalProperties: false
       properties:
+        extensions:
+          additionalProperties:
+            $ref: "#/components/schemas/ExtensionTerms"
+          description: Limits per extension (kiroku, nagare). The customer turns them on and off, not the plan
+          type: object
         products:
           additionalProperties:
             $ref: "#/components/schemas/ProductTerms"
-          description: Terms per product
+          description: Terms per product sold; an extension is refused here
           type: object
       required:
         - products
@@ -132,6 +152,55 @@ components:
         - rate
         - resource_limits
         - usage_blocked
+      type: object
+    ExtensionBody:
+      additionalProperties: false
+      properties:
+        always_on:
+          description: Whether it has no switch
+          type: boolean
+        desired:
+          description: What the customer asked for last
+          type: boolean
+        effective_at:
+          description: When desired takes effect; null when it already did
+          format: date-time
+          type:
+            - string
+            - "null"
+        enabled:
+          description: Whether it is on now
+          type: boolean
+        name:
+          description: Extension
+          enum:
+            - kiroku
+            - nagare
+          type: string
+        resource_limits:
+          additionalProperties:
+            format: int64
+            type: integer
+          description: Limits the plan sets
+          type: object
+      required:
+        - name
+        - enabled
+        - desired
+        - effective_at
+        - always_on
+        - resource_limits
+      type: object
+    ExtensionTerms:
+      additionalProperties: false
+      properties:
+        rate:
+          $ref: "#/components/schemas/Rate"
+        resource_limits:
+          additionalProperties:
+            format: int64
+            type: integer
+          type: object
       type: object
     FieldError:
       additionalProperties: false
@@ -377,37 +446,6 @@ components:
           maxLength: 500
           type: string
       type: object
-    Record:
-      additionalProperties: false
-      properties:
-        plan:
-          $ref: "#/components/schemas/PlanRef"
-        products:
-          additionalProperties:
-            $ref: "#/components/schemas/Entitlement"
-          type: object
-        status:
-          type: string
-        status_reason:
-          type:
-            - string
-            - "null"
-        tenant_id:
-          type: string
-        updated_at:
-          format: date-time
-          type: string
-        version:
-          format: int64
-          type: integer
-      required:
-        - tenant_id
-        - version
-        - status
-        - status_reason
-        - products
-        - updated_at
-      type: object
     RepublishRegistryOutput:
       additionalProperties: false
       properties:
@@ -434,6 +472,21 @@ components:
       required:
         - reason
       type: object
+    SwitchExtensionInputBody:
+      additionalProperties: false
+      properties:
+        enabled:
+          description: What the extension must be
+          type: boolean
+        reason:
+          description: Why, for the audit trail
+          maxLength: 500
+          minLength: 1
+          type: string
+      required:
+        - enabled
+        - reason
+      type: object
     TenantBody:
       additionalProperties: false
       properties:
@@ -441,16 +494,34 @@ components:
           description: When the tenant was closed
           format: date-time
           type: string
+        contract_ends_on:
+          description: Last day of the contract, YYYY-MM-DD
+          format: date
+          type:
+            - string
+            - "null"
         created_at:
           description: When the tenant was created
           format: date-time
           type: string
+        extensions:
+          additionalProperties:
+            $ref: "#/components/schemas/ExtensionBody"
+          description: State of each extension; only the customer turns them on and off
+          type: object
         id:
           description: Tenant id
           type: string
         identity:
           $ref: "#/components/schemas/IdentityBody"
           description: State of the tenant in Kagi
+        kind:
+          description: Customer of our SaaS, customer that runs its own installation, or Kumi itself
+          enum:
+            - saas
+            - byoc
+            - platform
+          type: string
         name:
           description: Display name
           type: string
@@ -461,7 +532,7 @@ components:
           type: object
         plan:
           $ref: "#/components/schemas/PlanRef"
-          description: Plan version of the contract
+          description: Plan version of the contract; absent only in the platform tenant
         products:
           additionalProperties:
             $ref: "#/components/schemas/Entitlement"
@@ -493,11 +564,13 @@ components:
       required:
         - id
         - name
+        - kind
         - status
         - version
-        - plan
+        - contract_ends_on
         - overrides
         - products
+        - extensions
         - identity
         - created_at
         - updated_at
@@ -509,13 +582,18 @@ components:
           description: When the version was created
           format: date-time
           type: string
+        extensions:
+          additionalProperties:
+            $ref: "#/components/schemas/ExtensionTerms"
+          description: Limits per extension; an extension not listed has none
+          type: object
         plan_id:
           description: Plan id
           type: string
         products:
           additionalProperties:
             $ref: "#/components/schemas/ProductTerms"
-          description: Terms per product
+          description: Terms per product sold
           type: object
         version:
           description: Version, never changed once created
@@ -525,6 +603,7 @@ components:
         - plan_id
         - version
         - products
+        - extensions
         - created_at
       type: object
   securitySchemes:
@@ -723,7 +802,7 @@ paths:
         - KUMI-0015
       x-kumi-surface: query
     post:
-      description: Creates a plan without versions.
+      description: Creates a plan without versions. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: createPlan
       parameters:
         - description: Unique key of the request
@@ -1198,7 +1277,7 @@ paths:
       x-kumi-surface: query
   /kanri/v1/plans/{plan_id}/versions:
     post:
-      description: Adds the next version of the plan. A version never changes; contracts point to one.
+      description: Adds the next version of the plan. A version never changes; contracts point to one. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: createPlanVersion
       parameters:
         - description: Plan id
@@ -1726,7 +1805,7 @@ paths:
       x-kumi-surface: write
   /kanri/v1/tenant:
     get:
-      description: "Answers the tenant of the token: its state, plan and entitlements."
+      description: "Answers the tenant of the token: its state, contract, entitlements and extensions."
       operationId: getOwnTenant
       responses:
         "200":
@@ -1924,9 +2003,315 @@ paths:
         - KUMI-0014
         - KUMI-0015
       x-kumi-surface: query
+  /kanri/v1/tenant/extensions/{name}:
+    put:
+      description: Changes an extension of the tenant of the token, 2 minutes from now. Asking for what already holds, or is already on its way, changes nothing. What happens while an extension is off is never recovered. A Kumi operator sees the state and cannot change it. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
+      operationId: switchExtension
+      parameters:
+        - description: Extension
+          in: path
+          name: name
+          required: true
+          schema:
+            description: Extension
+            enum:
+              - kiroku
+              - nagare
+            type: string
+        - description: Unique key of the request
+          in: header
+          name: Idempotency-Key
+          required: true
+          schema:
+            description: Unique key of the request
+            maxLength: 255
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SwitchExtensionInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExtensionBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0001:
+                  summary: Validation failed
+                  value:
+                    code: KUMI-0001
+                    status: 400
+                    title: Validation failed
+                    type: https://kumi.dev/errors/KUMI-0001
+                KUMI-0007:
+                  summary: Idempotency-Key header is required
+                  value:
+                    code: KUMI-0007
+                    status: 400
+                    title: Idempotency-Key header is required
+                    type: https://kumi.dev/errors/KUMI-0007
+                KUMI-0010:
+                  summary: Invalid field
+                  value:
+                    code: KUMI-0010
+                    status: 400
+                    title: Invalid field
+                    type: https://kumi.dev/errors/KUMI-0010
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KUMI-0001
+                          - KUMI-0007
+                          - KUMI-0010
+                        type: string
+                    type: object
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0002:
+                  summary: Unauthenticated
+                  value:
+                    code: KUMI-0002
+                    status: 401
+                    title: Unauthenticated
+                    type: https://kumi.dev/errors/KUMI-0002
+                KUMI-0013:
+                  summary: Tenant not resolved
+                  value:
+                    code: KUMI-0013
+                    status: 401
+                    title: Tenant not resolved
+                    type: https://kumi.dev/errors/KUMI-0013
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KUMI-0002
+                          - KUMI-0013
+                        type: string
+                    type: object
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                KANRI-0008:
+                  summary: Customer tenant token required
+                  value:
+                    code: KANRI-0008
+                    status: 403
+                    title: Customer tenant token required
+                    type: https://kumi.dev/errors/KANRI-0008
+                KUMI-0003:
+                  summary: Module not contracted
+                  value:
+                    code: KUMI-0003
+                    status: 403
+                    title: Module not contracted
+                    type: https://kumi.dev/errors/KUMI-0003
+                KUMI-0004:
+                  summary: Insufficient scope
+                  value:
+                    code: KUMI-0004
+                    status: 403
+                    title: Insufficient scope
+                    type: https://kumi.dev/errors/KUMI-0004
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KANRI-0008
+                          - KUMI-0003
+                          - KUMI-0004
+                        type: string
+                    type: object
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                KANRI-0005:
+                  summary: Tenant not found
+                  value:
+                    code: KANRI-0005
+                    status: 404
+                    title: Tenant not found
+                    type: https://kumi.dev/errors/KANRI-0005
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KANRI-0005
+                        type: string
+                    type: object
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              examples:
+                KANRI-0002:
+                  summary: Invalid tenant transition
+                  value:
+                    code: KANRI-0002
+                    status: 409
+                    title: Invalid tenant transition
+                    type: https://kumi.dev/errors/KANRI-0002
+                KANRI-0012:
+                  summary: Not available for this kind of tenant
+                  value:
+                    code: KANRI-0012
+                    status: 409
+                    title: Not available for this kind of tenant
+                    type: https://kumi.dev/errors/KANRI-0012
+                KUMI-0009:
+                  summary: Request with this Idempotency-Key is in progress
+                  value:
+                    code: KUMI-0009
+                    status: 409
+                    title: Request with this Idempotency-Key is in progress
+                    type: https://kumi.dev/errors/KUMI-0009
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KANRI-0002
+                          - KANRI-0012
+                          - KUMI-0009
+                        type: string
+                    type: object
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0008:
+                  summary: Idempotency-Key reused with a different request
+                  value:
+                    code: KUMI-0008
+                    status: 422
+                    title: Idempotency-Key reused with a different request
+                    type: https://kumi.dev/errors/KUMI-0008
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KUMI-0008
+                        type: string
+                    type: object
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0012:
+                  summary: Quota exceeded
+                  value:
+                    code: KUMI-0012
+                    status: 429
+                    title: Quota exceeded
+                    type: https://kumi.dev/errors/KUMI-0012
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KUMI-0012
+                        type: string
+                    type: object
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0014:
+                  summary: Internal error
+                  value:
+                    code: KUMI-0014
+                    status: 500
+                    title: Internal error
+                    type: https://kumi.dev/errors/KUMI-0014
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KUMI-0014
+                        type: string
+                    type: object
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                KUMI-0015:
+                  summary: Service unavailable
+                  value:
+                    code: KUMI-0015
+                    status: 503
+                    title: Service unavailable
+                    type: https://kumi.dev/errors/KUMI-0015
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Problem"
+                  - properties:
+                      code:
+                        enum:
+                          - KUMI-0015
+                        type: string
+                    type: object
+          description: Service Unavailable
+      security:
+        - bearerAuth:
+            - kanri:extensions:write
+      summary: Turn an extension on or off
+      tags:
+        - Extensions
+      x-kumi-error-codes:
+        - KANRI-0002
+        - KANRI-0005
+        - KANRI-0008
+        - KANRI-0012
+        - KUMI-0001
+        - KUMI-0002
+        - KUMI-0003
+        - KUMI-0004
+        - KUMI-0007
+        - KUMI-0008
+        - KUMI-0009
+        - KUMI-0010
+        - KUMI-0012
+        - KUMI-0013
+        - KUMI-0014
+        - KUMI-0015
+      x-kumi-surface: write
   /kanri/v1/tenants:
     get:
-      description: Pages the tenants by id. Removed tenants are not listed.
+      description: Pages the tenants by id. Removed tenants and the platform tenant are not listed.
       operationId: listTenants
       parameters:
         - description: "Cursor: the next value of the previous page"
@@ -2131,7 +2516,7 @@ paths:
         - KUMI-0015
       x-kumi-surface: query
     post:
-      description: Creates the tenant in provisioning with its contract; it becomes active once Kagi has its organization.
+      description: Creates the tenant in provisioning with its contract; it becomes active once Kagi has its organization. It starts with Kiroku on and Nagare off. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: createTenant
       parameters:
         - description: Unique key of the request
@@ -2627,7 +3012,7 @@ paths:
       x-kumi-surface: query
   /kanri/v1/tenants/{tenant_id}/close:
     post:
-      description: Records the first of the two operators who close a tenant; another operator approves within 24 hours. Needs a token with amr mfa.
+      description: Records the first of the two operators who close a tenant; another operator approves within 24 hours. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: requestTenantClose
       parameters:
         - description: Tenant id
@@ -2737,13 +3122,6 @@ paths:
                     status: 403
                     title: Platform tenant required
                     type: https://kumi.dev/errors/KANRI-0001
-                KANRI-0003:
-                  summary: Multi-factor authentication required
-                  value:
-                    code: KANRI-0003
-                    status: 403
-                    title: Multi-factor authentication required
-                    type: https://kumi.dev/errors/KANRI-0003
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -2765,7 +3143,6 @@ paths:
                       code:
                         enum:
                           - KANRI-0001
-                          - KANRI-0003
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -2803,6 +3180,13 @@ paths:
                     status: 409
                     title: Invalid tenant transition
                     type: https://kumi.dev/errors/KANRI-0002
+                KANRI-0012:
+                  summary: Not available for this kind of tenant
+                  value:
+                    code: KANRI-0012
+                    status: 409
+                    title: Not available for this kind of tenant
+                    type: https://kumi.dev/errors/KANRI-0012
                 KUMI-0006:
                   summary: Conflict
                   value:
@@ -2824,6 +3208,7 @@ paths:
                       code:
                         enum:
                           - KANRI-0002
+                          - KANRI-0012
                           - KUMI-0006
                           - KUMI-0009
                         type: string
@@ -2922,8 +3307,8 @@ paths:
       x-kumi-error-codes:
         - KANRI-0001
         - KANRI-0002
-        - KANRI-0003
         - KANRI-0005
+        - KANRI-0012
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -2940,7 +3325,7 @@ paths:
       x-kumi-surface: write
   /kanri/v1/tenants/{tenant_id}/close/approve:
     post:
-      description: Closes the tenant when an operator other than the one who asked approves. The tenant leaves the registry 90 days later. Needs a token with amr mfa.
+      description: Closes the tenant when an operator other than the one who asked approves. The tenant leaves the registry 90 days later. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: approveTenantClose
       parameters:
         - description: Tenant id
@@ -3044,13 +3429,6 @@ paths:
                     status: 403
                     title: Platform tenant required
                     type: https://kumi.dev/errors/KANRI-0001
-                KANRI-0003:
-                  summary: Multi-factor authentication required
-                  value:
-                    code: KANRI-0003
-                    status: 403
-                    title: Multi-factor authentication required
-                    type: https://kumi.dev/errors/KANRI-0003
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -3072,7 +3450,6 @@ paths:
                       code:
                         enum:
                           - KANRI-0001
-                          - KANRI-0003
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -3117,6 +3494,13 @@ paths:
                     status: 409
                     title: Close request cannot be approved
                     type: https://kumi.dev/errors/KANRI-0004
+                KANRI-0012:
+                  summary: Not available for this kind of tenant
+                  value:
+                    code: KANRI-0012
+                    status: 409
+                    title: Not available for this kind of tenant
+                    type: https://kumi.dev/errors/KANRI-0012
                 KUMI-0009:
                   summary: Request with this Idempotency-Key is in progress
                   value:
@@ -3132,6 +3516,7 @@ paths:
                         enum:
                           - KANRI-0002
                           - KANRI-0004
+                          - KANRI-0012
                           - KUMI-0009
                         type: string
                     type: object
@@ -3229,9 +3614,9 @@ paths:
       x-kumi-error-codes:
         - KANRI-0001
         - KANRI-0002
-        - KANRI-0003
         - KANRI-0004
         - KANRI-0005
+        - KANRI-0012
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -3247,7 +3632,7 @@ paths:
       x-kumi-surface: write
   /kanri/v1/tenants/{tenant_id}/contract:
     put:
-      description: Points the tenant to another plan version or other exceptions, and publishes the new entitlements when they change.
+      description: Points the tenant to another plan version, exceptions or end date, and publishes the new entitlements when they change. The kind and the extensions stay as they are. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: changeTenantContract
       parameters:
         - description: Tenant id
@@ -3423,6 +3808,13 @@ paths:
                     status: 409
                     title: Invalid tenant transition
                     type: https://kumi.dev/errors/KANRI-0002
+                KANRI-0012:
+                  summary: Not available for this kind of tenant
+                  value:
+                    code: KANRI-0012
+                    status: 409
+                    title: Not available for this kind of tenant
+                    type: https://kumi.dev/errors/KANRI-0012
                 KUMI-0009:
                   summary: Request with this Idempotency-Key is in progress
                   value:
@@ -3437,6 +3829,7 @@ paths:
                       code:
                         enum:
                           - KANRI-0002
+                          - KANRI-0012
                           - KUMI-0009
                         type: string
                     type: object
@@ -3536,6 +3929,7 @@ paths:
         - KANRI-0002
         - KANRI-0005
         - KANRI-0006
+        - KANRI-0012
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -3551,7 +3945,7 @@ paths:
       x-kumi-surface: write
   /kanri/v1/tenants/{tenant_id}/reactivate:
     post:
-      description: Brings a suspended tenant back. Needs a token with amr mfa.
+      description: Brings a suspended tenant back. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: reactivateTenant
       parameters:
         - description: Tenant id
@@ -3661,13 +4055,6 @@ paths:
                     status: 403
                     title: Platform tenant required
                     type: https://kumi.dev/errors/KANRI-0001
-                KANRI-0003:
-                  summary: Multi-factor authentication required
-                  value:
-                    code: KANRI-0003
-                    status: 403
-                    title: Multi-factor authentication required
-                    type: https://kumi.dev/errors/KANRI-0003
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -3689,7 +4076,6 @@ paths:
                       code:
                         enum:
                           - KANRI-0001
-                          - KANRI-0003
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -3727,6 +4113,13 @@ paths:
                     status: 409
                     title: Invalid tenant transition
                     type: https://kumi.dev/errors/KANRI-0002
+                KANRI-0012:
+                  summary: Not available for this kind of tenant
+                  value:
+                    code: KANRI-0012
+                    status: 409
+                    title: Not available for this kind of tenant
+                    type: https://kumi.dev/errors/KANRI-0012
                 KUMI-0009:
                   summary: Request with this Idempotency-Key is in progress
                   value:
@@ -3741,6 +4134,7 @@ paths:
                       code:
                         enum:
                           - KANRI-0002
+                          - KANRI-0012
                           - KUMI-0009
                         type: string
                     type: object
@@ -3838,8 +4232,8 @@ paths:
       x-kumi-error-codes:
         - KANRI-0001
         - KANRI-0002
-        - KANRI-0003
         - KANRI-0005
+        - KANRI-0012
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -3853,231 +4247,9 @@ paths:
         - KUMI-0014
         - KUMI-0015
       x-kumi-surface: write
-  /kanri/v1/tenants/{tenant_id}/registry-file:
-    get:
-      description: Answers the tenants.json an installation without the topic reads with TENANCY_FEED=file.
-      operationId: getRegistryFile
-      parameters:
-        - description: Tenant id
-          in: path
-          name: tenant_id
-          required: true
-          schema:
-            description: Tenant id
-            format: uuid
-            type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: "#/components/schemas/Record"
-                type:
-                  - array
-                  - "null"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              examples:
-                KUMI-0001:
-                  summary: Validation failed
-                  value:
-                    code: KUMI-0001
-                    status: 400
-                    title: Validation failed
-                    type: https://kumi.dev/errors/KUMI-0001
-                KUMI-0010:
-                  summary: Invalid field
-                  value:
-                    code: KUMI-0010
-                    status: 400
-                    title: Invalid field
-                    type: https://kumi.dev/errors/KUMI-0010
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/Problem"
-                  - properties:
-                      code:
-                        enum:
-                          - KUMI-0001
-                          - KUMI-0010
-                        type: string
-                    type: object
-          description: Bad Request
-        "401":
-          content:
-            application/problem+json:
-              examples:
-                KUMI-0002:
-                  summary: Unauthenticated
-                  value:
-                    code: KUMI-0002
-                    status: 401
-                    title: Unauthenticated
-                    type: https://kumi.dev/errors/KUMI-0002
-                KUMI-0013:
-                  summary: Tenant not resolved
-                  value:
-                    code: KUMI-0013
-                    status: 401
-                    title: Tenant not resolved
-                    type: https://kumi.dev/errors/KUMI-0013
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/Problem"
-                  - properties:
-                      code:
-                        enum:
-                          - KUMI-0002
-                          - KUMI-0013
-                        type: string
-                    type: object
-          description: Unauthorized
-        "403":
-          content:
-            application/problem+json:
-              examples:
-                KANRI-0001:
-                  summary: Platform tenant required
-                  value:
-                    code: KANRI-0001
-                    status: 403
-                    title: Platform tenant required
-                    type: https://kumi.dev/errors/KANRI-0001
-                KUMI-0003:
-                  summary: Module not contracted
-                  value:
-                    code: KUMI-0003
-                    status: 403
-                    title: Module not contracted
-                    type: https://kumi.dev/errors/KUMI-0003
-                KUMI-0004:
-                  summary: Insufficient scope
-                  value:
-                    code: KUMI-0004
-                    status: 403
-                    title: Insufficient scope
-                    type: https://kumi.dev/errors/KUMI-0004
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/Problem"
-                  - properties:
-                      code:
-                        enum:
-                          - KANRI-0001
-                          - KUMI-0003
-                          - KUMI-0004
-                        type: string
-                    type: object
-          description: Forbidden
-        "404":
-          content:
-            application/problem+json:
-              examples:
-                KANRI-0005:
-                  summary: Tenant not found
-                  value:
-                    code: KANRI-0005
-                    status: 404
-                    title: Tenant not found
-                    type: https://kumi.dev/errors/KANRI-0005
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/Problem"
-                  - properties:
-                      code:
-                        enum:
-                          - KANRI-0005
-                        type: string
-                    type: object
-          description: Not Found
-        "429":
-          content:
-            application/problem+json:
-              examples:
-                KUMI-0012:
-                  summary: Quota exceeded
-                  value:
-                    code: KUMI-0012
-                    status: 429
-                    title: Quota exceeded
-                    type: https://kumi.dev/errors/KUMI-0012
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/Problem"
-                  - properties:
-                      code:
-                        enum:
-                          - KUMI-0012
-                        type: string
-                    type: object
-          description: Too Many Requests
-        "500":
-          content:
-            application/problem+json:
-              examples:
-                KUMI-0014:
-                  summary: Internal error
-                  value:
-                    code: KUMI-0014
-                    status: 500
-                    title: Internal error
-                    type: https://kumi.dev/errors/KUMI-0014
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/Problem"
-                  - properties:
-                      code:
-                        enum:
-                          - KUMI-0014
-                        type: string
-                    type: object
-          description: Internal Server Error
-        "503":
-          content:
-            application/problem+json:
-              examples:
-                KUMI-0015:
-                  summary: Service unavailable
-                  value:
-                    code: KUMI-0015
-                    status: 503
-                    title: Service unavailable
-                    type: https://kumi.dev/errors/KUMI-0015
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/Problem"
-                  - properties:
-                      code:
-                        enum:
-                          - KUMI-0015
-                        type: string
-                    type: object
-          description: Service Unavailable
-      security:
-        - bearerAuth:
-            - kanri:licenses:read
-      summary: Get the registry file of a tenant
-      tags:
-        - Registry
-      x-kumi-error-codes:
-        - KANRI-0001
-        - KANRI-0005
-        - KUMI-0001
-        - KUMI-0002
-        - KUMI-0003
-        - KUMI-0004
-        - KUMI-0010
-        - KUMI-0012
-        - KUMI-0013
-        - KUMI-0014
-        - KUMI-0015
-      x-kumi-surface: query
   /kanri/v1/tenants/{tenant_id}/suspend:
     post:
-      description: Every product refuses the tenant's requests until it is reactivated. Needs a token with amr mfa.
+      description: Every product refuses the tenant's requests until it is reactivated. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: suspendTenant
       parameters:
         - description: Tenant id
@@ -4187,13 +4359,6 @@ paths:
                     status: 403
                     title: Platform tenant required
                     type: https://kumi.dev/errors/KANRI-0001
-                KANRI-0003:
-                  summary: Multi-factor authentication required
-                  value:
-                    code: KANRI-0003
-                    status: 403
-                    title: Multi-factor authentication required
-                    type: https://kumi.dev/errors/KANRI-0003
                 KUMI-0003:
                   summary: Module not contracted
                   value:
@@ -4215,7 +4380,6 @@ paths:
                       code:
                         enum:
                           - KANRI-0001
-                          - KANRI-0003
                           - KUMI-0003
                           - KUMI-0004
                         type: string
@@ -4253,6 +4417,13 @@ paths:
                     status: 409
                     title: Invalid tenant transition
                     type: https://kumi.dev/errors/KANRI-0002
+                KANRI-0012:
+                  summary: Not available for this kind of tenant
+                  value:
+                    code: KANRI-0012
+                    status: 409
+                    title: Not available for this kind of tenant
+                    type: https://kumi.dev/errors/KANRI-0012
                 KUMI-0009:
                   summary: Request with this Idempotency-Key is in progress
                   value:
@@ -4267,6 +4438,7 @@ paths:
                       code:
                         enum:
                           - KANRI-0002
+                          - KANRI-0012
                           - KUMI-0009
                         type: string
                     type: object
@@ -4364,8 +4536,8 @@ paths:
       x-kumi-error-codes:
         - KANRI-0001
         - KANRI-0002
-        - KANRI-0003
         - KANRI-0005
+        - KANRI-0012
         - KUMI-0001
         - KUMI-0002
         - KUMI-0003
@@ -4387,6 +4559,8 @@ tags:
     name: Tenants
   - description: The tenant registry the products read.
     name: Registry
+  - description: Nagare and Kiroku, turned on and off by the customer.
+    name: Extensions
   - description: Plans and their immutable versions.
     name: Plans
 x-kumi-errors:
@@ -4398,10 +4572,6 @@ x-kumi-errors:
     name: invalid_transition
     status: 409
     title: Invalid tenant transition
-  - code: KANRI-0003
-    name: mfa_required
-    status: 403
-    title: Multi-factor authentication required
   - code: KANRI-0004
     name: close_not_approved
     status: 409
@@ -4422,6 +4592,10 @@ x-kumi-errors:
     name: customer_token_required
     status: 403
     title: Customer tenant token required
+  - code: KANRI-0012
+    name: tenant_kind_not_supported
+    status: 409
+    title: Not available for this kind of tenant
   - code: KUMI-0001
     name: validation_failed
     status: 400
@@ -4482,7 +4656,7 @@ x-kumi-scopes:
   module: kanri
   scopes:
     - name: kanri:tenant:read
-      description: "Read your own tenant: its state, plan and contracted products"
+      description: "Read your own tenant: its state, contract, products and extensions"
       label:
         en: Home
         pt: Início
@@ -4500,6 +4674,7 @@ x-kumi-scopes:
         pt: Tenants
       marks:
         - platform_only
+        - fresh_mfa
     - name: kanri:tenants:lifecycle
       description: Suspend and reactivate tenants and request or approve their closing
       label:
@@ -4507,14 +4682,7 @@ x-kumi-scopes:
         pt: Tenants
       marks:
         - platform_only
-        - step_up
-    - name: kanri:licenses:read
-      description: Read the registry file of a tenant
-      label:
-        en: Registry
-        pt: Registro
-      marks:
-        - platform_only
+        - fresh_mfa
     - name: kanri:registry:write
       description: Publish the tenant registry again
       label:
@@ -4522,6 +4690,13 @@ x-kumi-scopes:
         pt: Registro
       marks:
         - platform_only
+    - name: kanri:extensions:write
+      description: Turn the extensions of your own tenant on and off
+      label:
+        en: Extensions
+        pt: Extensões
+      marks:
+        - fresh_mfa
     - name: kanri:plans:read
       description: Read plans and their versions
       label:
@@ -4536,3 +4711,4 @@ x-kumi-scopes:
         pt: Planos
       marks:
         - platform_only
+        - fresh_mfa

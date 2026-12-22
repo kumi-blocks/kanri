@@ -4,6 +4,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
@@ -16,13 +17,19 @@ const (
 	PeriodMonth = "month"
 )
 
-var (
-	// IncludedProducts come with any contracted product: nagare (ADR 09 section 4.2, ADR-0027 C1) and kiroku (ADR 23).
-	IncludedProducts = []string{"nagare", "kiroku"}
+const (
+	ExtensionKiroku = "kiroku"
+	ExtensionNagare = "nagare"
+)
 
-	planIDPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
-	productPattern = regexp.MustCompile(`^[a-z][a-z0-9]{1,30}$`)
-	limitPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+var (
+	// SoldProducts is everything Kumi sells: what a plan may list, and what the license of our own SaaS covers.
+	SoldProducts = []string{"kura"}
+	// Extensions come with any product. A plan only limits them, and the customer turns them on and off (ADR 41).
+	Extensions = []string{ExtensionKiroku, ExtensionNagare}
+
+	planIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
+	limitPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 )
 
 type Meter struct {
@@ -39,6 +46,12 @@ type ProductTerms struct {
 	Meters         []Meter          `json:"meters"`
 }
 
+// ExtensionTerms is what a plan version allows on one extension. It never says whether the extension is on.
+type ExtensionTerms struct {
+	Rate           *tenancy.Rate    `json:"rate,omitempty"`
+	ResourceLimits map[string]int64 `json:"resource_limits,omitempty"`
+}
+
 type Plan struct {
 	ID            string
 	Name          string
@@ -48,10 +61,11 @@ type Plan struct {
 
 // PlanVersion never changes once created; a contract points to one.
 type PlanVersion struct {
-	PlanID    string
-	Version   int
-	Products  map[string]ProductTerms
-	CreatedAt time.Time
+	PlanID     string
+	Version    int
+	Products   map[string]ProductTerms
+	Extensions map[string]ExtensionTerms
+	CreatedAt  time.Time
 }
 
 // ProductOverride is a negotiated exception: each field set replaces the plan's.
@@ -74,10 +88,13 @@ func ValidateProducts(products map[string]ProductTerms) error {
 		return errs.New(errs.InvalidField, "a plan version needs at least one product")
 	}
 	for name, terms := range products {
-		if !productPattern.MatchString(name) {
-			return errs.Newf(errs.InvalidField, "product %q must match %s", name, productPattern)
+		if slices.Contains(Extensions, name) {
+			return errs.Newf(errs.InvalidField, "%s is an extension, not a product: its limits go in extensions", name)
 		}
-		if err := validateTerms(name, terms.Rate, terms.ResourceLimits); err != nil {
+		if !slices.Contains(SoldProducts, name) {
+			return errs.Newf(errs.InvalidField, "product %q is not sold, a plan lists only %s", name, strings.Join(SoldProducts, ", "))
+		}
+		if err := validateTerms("product "+name, terms.Rate, terms.ResourceLimits); err != nil {
 			return err
 		}
 		for _, m := range terms.Meters {
@@ -89,13 +106,25 @@ func ValidateProducts(products map[string]ProductTerms) error {
 	return nil
 }
 
-func validateTerms(product string, rate *tenancy.Rate, limits map[string]int64) error {
+func ValidateExtensions(extensions map[string]ExtensionTerms) error {
+	for name, terms := range extensions {
+		if !slices.Contains(Extensions, name) {
+			return errs.Newf(errs.InvalidField, "extension %q must be one of %s", name, strings.Join(Extensions, ", "))
+		}
+		if err := validateTerms("extension "+name, terms.Rate, terms.ResourceLimits); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateTerms(subject string, rate *tenancy.Rate, limits map[string]int64) error {
 	if rate != nil && (rate.RPS <= 0 || rate.Burst < 1) {
-		return errs.Newf(errs.InvalidField, "product %s: rate needs rps > 0 and burst >= 1", product)
+		return errs.Newf(errs.InvalidField, "%s: rate needs rps > 0 and burst >= 1", subject)
 	}
 	for name, limit := range limits {
 		if !limitPattern.MatchString(name) || limit < 0 {
-			return errs.Newf(errs.InvalidField, "product %s: resource limit %q must be a name with a value >= 0", product, name)
+			return errs.Newf(errs.InvalidField, "%s: resource limit %q must be a name with a value >= 0", subject, name)
 		}
 	}
 	return nil
@@ -121,17 +150,17 @@ func ValidateOverrides(overrides Overrides, version PlanVersion) error {
 		if _, ok := version.Products[name]; !ok {
 			return errs.Newf(errs.InvalidField, "override of product %s, which plan %s v%d does not have", name, version.PlanID, version.Version)
 		}
-		if err := validateTerms(name, o.Rate, o.ResourceLimits); err != nil {
+		if err := validateTerms("product "+name, o.Rate, o.ResourceLimits); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// ResolveEntitlements is the contract as the products see it: the plan version with the overrides applied, plus the
-// included products when anything is contracted. Meters stay with Kanri.
+// ResolveEntitlements is the contract as the products see it: the plan version with the overrides applied. Meters stay
+// with Kanri.
 func ResolveEntitlements(version PlanVersion, overrides Overrides) map[string]tenancy.Entitlement {
-	out := make(map[string]tenancy.Entitlement, len(version.Products)+len(IncludedProducts))
+	out := make(map[string]tenancy.Entitlement, len(version.Products))
 	for name, terms := range version.Products {
 		e := tenancy.Entitlement{Rate: terms.Rate, ResourceLimits: maps.Clone(terms.ResourceLimits)}
 		if o, ok := overrides[name]; ok {
@@ -148,13 +177,18 @@ func ResolveEntitlements(version PlanVersion, overrides Overrides) map[string]te
 		}
 		out[name] = e
 	}
-	if len(out) == 0 {
-		return out
-	}
-	for _, name := range IncludedProducts {
-		if _, ok := out[name]; !ok {
-			out[name] = tenancy.Entitlement{ResourceLimits: map[string]int64{}}
+	return out
+}
+
+// ResolveExtensionTerms is the limits of every extension, also of the ones the plan version does not mention.
+func ResolveExtensionTerms(version PlanVersion) map[string]ExtensionTerms {
+	out := make(map[string]ExtensionTerms, len(Extensions))
+	for _, name := range Extensions {
+		terms := ExtensionTerms{Rate: version.Extensions[name].Rate, ResourceLimits: maps.Clone(version.Extensions[name].ResourceLimits)}
+		if terms.ResourceLimits == nil {
+			terms.ResourceLimits = map[string]int64{}
 		}
+		out[name] = terms
 	}
 	return out
 }

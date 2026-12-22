@@ -91,10 +91,10 @@ func (uc *PublishRegistry) removeDue(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// publishCheckpoint skips while events are pending: the digest is of the published versions, and a pending event
-// would be published after the heartbeat anyway.
+// publishCheckpoint skips while a tenant has a version to publish: a consumer takes the heartbeat as proof that it
+// knows every change, and an extension switch relies on that to take effect (ADR 41 section 3).
 func (uc *PublishRegistry) publishCheckpoint(ctx context.Context, now time.Time) error {
-	pending, err := uc.deps.Publication.HasPendingEvents(ctx)
+	pending, err := uc.deps.Publication.HasUnpublishedTenants(ctx)
 	if err != nil || pending {
 		return err
 	}

@@ -26,9 +26,6 @@ func NewReactivateTenant(deps LifecycleDeps) *ReactivateTenant {
 }
 
 func (uc *ReactivateTenant) Execute(ctx context.Context, in ReactivateTenantInput) (domain.Tenant, error) {
-	if err := requireMFA(in.Actor); err != nil {
-		return domain.Tenant{}, err
-	}
 	return idempotency.Run(ctx, uc.deps.Idempotency, in.Request, func(ctx context.Context) (domain.Tenant, error) {
 		t, err := uc.deps.Tenants.LockTenant(ctx, in.TenantID)
 		if err != nil {

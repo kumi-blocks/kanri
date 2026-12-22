@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
 
 	"github.com/kumi-blocks/kanri/internal/platform/pgtx"
@@ -34,51 +35,105 @@ func (s *Store) RunInTx(ctx context.Context, fn func(ctx context.Context) error)
 	return s.db.RunInTx(ctx, fn)
 }
 
-const tenantColumns = `id, name, status, status_reason, version, plan_id, plan_version, overrides, products,
+const tenantColumns = `id, name, kind, status, status_reason, version, plan_id, plan_version, to_char(contract_ends_on, 'YYYY-MM-DD'),
+    overrides, products, extensions,
     identity_desired_version, identity_applied_version, identity_attempts, identity_next_attempt_at, identity_pending_since,
     COALESCE(identity_last_error, ''), closed_at, purge_after, removed_at, created_at, updated_at`
 
 func scanTenant(row pgx.CollectableRow) (domain.Tenant, error) {
 	var t domain.Tenant
-	var overrides, products []byte
-	err := row.Scan(&t.ID, &t.Name, &t.Status, &t.StatusReason, &t.Version, &t.Plan.ID, &t.Plan.Version, &overrides, &products,
+	var planID, endsOn *string
+	var planVersion *int
+	var overrides, products, extensions []byte
+	err := row.Scan(&t.ID, &t.Name, &t.Kind, &t.Status, &t.StatusReason, &t.Version, &planID, &planVersion, &endsOn,
+		&overrides, &products, &extensions,
 		&t.Identity.DesiredVersion, &t.Identity.AppliedVersion, &t.Identity.Attempts, &t.Identity.NextAttemptAt, &t.Identity.PendingSince,
 		&t.Identity.LastError, &t.ClosedAt, &t.PurgeAfter, &t.RemovedAt, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
 	}
-	if err = json.Unmarshal(overrides, &t.Overrides); err != nil {
-		return t, err
+	if planID != nil && planVersion != nil {
+		t.Plan = &registry.PlanRef{ID: *planID, Version: *planVersion}
 	}
-	return t, json.Unmarshal(products, &t.Products)
+	if endsOn != nil {
+		t.ContractEndsOn = new(domain.Date(*endsOn))
+	}
+	return t, errors.Join(json.Unmarshal(overrides, &t.Overrides), json.Unmarshal(products, &t.Products), json.Unmarshal(extensions, &t.Extensions))
 }
 
-func encodeContract(t domain.Tenant) (overrides, products []byte, err error) {
-	if t.Overrides == nil {
-		overrides = []byte("{}")
-	} else if overrides, err = json.Marshal(t.Overrides); err != nil {
-		return nil, nil, err
-	}
-	products, err = json.Marshal(t.Products)
-	return overrides, products, err
+// contractRow is the columns of the contract as they are written.
+type contractRow struct {
+	planID      *string
+	planVersion *int
+	endsOn      *string
+	overrides   []byte
+	products    []byte
+	extensions  []byte
 }
+
+func encodeContract(t domain.Tenant) (contractRow, error) {
+	row := contractRow{overrides: []byte("{}")}
+	if t.Plan != nil {
+		row.planID, row.planVersion = &t.Plan.ID, &t.Plan.Version
+	}
+	if t.ContractEndsOn != nil {
+		row.endsOn = new(string(*t.ContractEndsOn))
+	}
+	var err error
+	if t.Overrides != nil {
+		if row.overrides, err = json.Marshal(t.Overrides); err != nil {
+			return row, fmt.Errorf("postgres: encode tenant: %w", err)
+		}
+	}
+	if row.products, err = json.Marshal(t.Products); err != nil {
+		return row, fmt.Errorf("postgres: encode tenant: %w", err)
+	}
+	if row.extensions, err = json.Marshal(t.Extensions); err != nil {
+		return row, fmt.Errorf("postgres: encode tenant: %w", err)
+	}
+	return row, nil
+}
+
+const insertTenant = `INSERT INTO tenants (id, name, kind, status, status_reason, version, plan_id, plan_version, contract_ends_on,
+    overrides, products, extensions, identity_desired_version, identity_applied_version, identity_attempts, identity_next_attempt_at,
+    identity_pending_since, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`
 
 func (s *Store) InsertTenant(ctx context.Context, t domain.Tenant) error {
-	overrides, products, err := encodeContract(t)
-	if err != nil {
-		return fmt.Errorf("postgres: encode tenant: %w", err)
+	_, err := s.insertTenant(ctx, t, insertTenant)
+	return err
+}
+
+// InsertPlatformTenant leaves the row that is there; another platform tenant in the database is an error, since the
+// license and the trail of Kumi belong to one.
+func (s *Store) InsertPlatformTenant(ctx context.Context, t domain.Tenant) (bool, error) {
+	inserted, err := s.insertTenant(ctx, t, insertTenant+` ON CONFLICT DO NOTHING`)
+	if err != nil || inserted {
+		return inserted, err
 	}
-	_, err = s.db.ReadQuerier(ctx).Exec(ctx, `INSERT INTO tenants (id, name, status, status_reason, version, plan_id, plan_version, overrides,
-    products, identity_desired_version, identity_applied_version, identity_attempts, identity_next_attempt_at, identity_pending_since,
-    created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-		t.ID, t.Name, t.Status, t.StatusReason, t.Version, t.Plan.ID, t.Plan.Version, overrides, products,
+	stored, err := s.GetTenant(ctx, t.ID)
+	if err != nil {
+		return false, fmt.Errorf("postgres: another platform tenant is recorded, not %s: %w", t.ID, err)
+	}
+	if stored.Kind != t.Kind {
+		return false, fmt.Errorf("postgres: tenant %s is recorded as %s, not as %s", t.ID, stored.Kind, t.Kind)
+	}
+	return false, nil
+}
+
+func (s *Store) insertTenant(ctx context.Context, t domain.Tenant, query string) (bool, error) {
+	c, err := encodeContract(t)
+	if err != nil {
+		return false, err
+	}
+	tag, err := s.db.ReadQuerier(ctx).Exec(ctx, query,
+		t.ID, t.Name, t.Kind, t.Status, t.StatusReason, t.Version, c.planID, c.planVersion, c.endsOn, c.overrides, c.products, c.extensions,
 		t.Identity.DesiredVersion, t.Identity.AppliedVersion, t.Identity.Attempts, t.Identity.NextAttemptAt, t.Identity.PendingSince,
 		t.CreatedAt, t.UpdatedAt)
 	if err != nil {
-		return fmt.Errorf("postgres: insert tenant: %w", err)
+		return false, fmt.Errorf("postgres: insert tenant: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() == 1, nil
 }
 
 func (s *Store) LockTenant(ctx context.Context, id ids.UUID) (domain.Tenant, error) {
@@ -104,17 +159,18 @@ func (s *Store) readTenant(ctx context.Context, id ids.UUID, lock string) (domai
 	return t, nil
 }
 
+// UpdateTenant never writes kind: it does not change once the tenant exists.
 func (s *Store) UpdateTenant(ctx context.Context, t domain.Tenant) error {
-	overrides, products, err := encodeContract(t)
+	c, err := encodeContract(t)
 	if err != nil {
-		return fmt.Errorf("postgres: encode tenant: %w", err)
+		return err
 	}
 	_, err = s.db.ReadQuerier(ctx).Exec(ctx, `UPDATE tenants SET name = $2, status = $3, status_reason = $4, version = $5, plan_id = $6,
-    plan_version = $7, overrides = $8, products = $9, identity_desired_version = $10, identity_applied_version = $11,
-    identity_attempts = $12, identity_next_attempt_at = $13, identity_pending_since = $14, identity_last_error = NULLIF($15, ''),
-    closed_at = $16, purge_after = $17, updated_at = $18
+    plan_version = $7, contract_ends_on = $8, overrides = $9, products = $10, extensions = $11, identity_desired_version = $12,
+    identity_applied_version = $13, identity_attempts = $14, identity_next_attempt_at = $15, identity_pending_since = $16,
+    identity_last_error = NULLIF($17, ''), closed_at = $18, purge_after = $19, updated_at = $20
 WHERE id = $1`,
-		t.ID, t.Name, t.Status, t.StatusReason, t.Version, t.Plan.ID, t.Plan.Version, overrides, products,
+		t.ID, t.Name, t.Status, t.StatusReason, t.Version, c.planID, c.planVersion, c.endsOn, c.overrides, c.products, c.extensions,
 		t.Identity.DesiredVersion, t.Identity.AppliedVersion, t.Identity.Attempts, t.Identity.NextAttemptAt, t.Identity.PendingSince,
 		t.Identity.LastError, t.ClosedAt, t.PurgeAfter, t.UpdatedAt)
 	if err != nil {
@@ -124,13 +180,26 @@ WHERE id = $1`,
 }
 
 func (s *Store) ListTenants(ctx context.Context, after ids.UUID, limit int) ([]domain.Tenant, error) {
-	rows, err := s.db.ReadQuerier(ctx).Query(ctx, `SELECT `+tenantColumns+` FROM tenants WHERE removed_at IS NULL AND id > $1 ORDER BY id LIMIT $2`, after, limit)
+	rows, err := s.db.ReadQuerier(ctx).Query(ctx, `SELECT `+tenantColumns+` FROM tenants
+WHERE removed_at IS NULL AND kind <> 'platform' AND id > $1 ORDER BY id LIMIT $2`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list tenants: %w", err)
 	}
 	tenants, err := pgx.CollectRows(rows, scanTenant)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list tenants: %w", err)
+	}
+	return tenants, nil
+}
+
+func (s *Store) ListTenantsByID(ctx context.Context, list []ids.UUID) ([]domain.Tenant, error) {
+	rows, err := s.db.ReadQuerier(ctx).Query(ctx, `SELECT `+tenantColumns+` FROM tenants WHERE removed_at IS NULL AND id = ANY($1)`, list)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list tenants by id: %w", err)
+	}
+	tenants, err := pgx.CollectRows(rows, scanTenant)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list tenants by id: %w", err)
 	}
 	return tenants, nil
 }

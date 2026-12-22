@@ -2,13 +2,23 @@ package bootstrap
 
 import (
 	"bytes"
+	"context"
 	"flag"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
+	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
+	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
+	"github.com/kumi-blocks/libs/kumi-testkit/go/authtest"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/kumi-blocks/kanri/internal/platform/httpkit"
@@ -55,7 +65,7 @@ func TestEveryRouteHasOneScopeUnderTheKanriPrefix(t *testing.T) {
 			t.Errorf("route %s is outside /kanri/v1", pattern)
 		}
 	}
-	want := []auth.Permission{"kanri:licenses:read", "kanri:plans:read", "kanri:plans:write", "kanri:registry:write",
+	want := []auth.Permission{"kanri:extensions:write", "kanri:plans:read", "kanri:plans:write", "kanri:registry:write",
 		"kanri:tenant:read", "kanri:tenants:lifecycle", "kanri:tenants:read", "kanri:tenants:write"}
 	if got := policy.ListPermissions(); !slices.Equal(got, want) {
 		t.Errorf("permissions = %v, want %v", got, want)
@@ -151,9 +161,105 @@ func TestPlatformOnlyMarksTheScopesOfTheOperatorRoutes(t *testing.T) {
 		if marked := slices.Contains(scope.Marks, httpkit.MarkPlatformOnly); marked != routes[scope.Name] {
 			t.Errorf("%s: platform_only = %v, its routes are for the platform tenant only = %v", scope.Name, marked, routes[scope.Name])
 		}
-		stepUp := slices.Contains(scope.Marks, httpkit.MarkStepUp)
-		if stepUp != (scope.Name == "kanri:tenants:lifecycle") {
-			t.Errorf("%s: step_up = %v, only the lifecycle asks for it", scope.Name, stepUp)
+	}
+}
+
+// TestFreshMFAMarksTheScopesThatChangeATenantAPlanOrALicense is the table of ADR 40: a write scope left out of it is a
+// decision to take there, not here.
+func TestFreshMFAMarksTheScopesThatChangeATenantAPlanOrALicense(t *testing.T) {
+	want := []string{"kanri:extensions:write", "kanri:plans:write", "kanri:tenants:lifecycle", "kanri:tenants:write"}
+	var got []string
+	for _, scope := range readScopeContract(t).Scopes.Scopes {
+		if slices.Contains(scope.Marks, httpkit.MarkFreshMFA) {
+			got = append(got, scope.Name)
 		}
 	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("fresh_mfa scopes = %v, want %v", got, want)
+	}
+}
+
+func newRefusingRouter(t *testing.T) http.Handler {
+	t.Helper()
+	router, err := httpkit.NewRouter(httpkit.RouterConfig{
+		Verifier: authtest.Default().NewVerifier(), Resolver: openResolver{}, Logger: slog.New(slog.DiscardHandler), DocsMode: httpkit.DocsOff,
+		Catalog: ListCatalog(), Modules: BuildRoutes(nil, platformTenant),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return router
+}
+
+type openResolver struct{}
+
+func (openResolver) Resolve(_ context.Context, id ids.UUID) (tenancy.Tenant, error) {
+	return tenancy.Tenant{ID: id}, nil
+}
+
+var platformTenant = ids.NewV7()
+
+// TestEveryMarkedRouteAnswersTheChallenge fails when the API ignores a mark of its own contract (ADR 40).
+func TestEveryMarkedRouteAnswersTheChallenge(t *testing.T) {
+	spec, err := ExportSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchallenged, err := authtest.FindUnchallengedRoutes(newRefusingRouter(t), spec, httpkit.SecurityScheme)
+	if err != nil || len(unchallenged) > 0 {
+		t.Fatalf("marked routes with no challenge: %v %v", unchallenged, err)
+	}
+}
+
+// TestNoRouteTakesTheTokenOfTheOtherSide sends to every route a token with its scope and a recent second factor, from
+// the wrong side: a customer to the routes of the operator, and an operator to the routes of the customer. Both are
+// refused before any use case runs, so a customer never reaches another tenant, and Kumi never reaches the switch that
+// turns the trail of a customer off.
+func TestNoRouteTakesTheTokenOfTheOtherSide(t *testing.T) {
+	spec, err := ExportSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := auth.NewRoutePolicyFromOpenAPI(spec, httpkit.SecurityScheme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := newRefusingRouter(t)
+	customerRoutes := 0
+	for _, pattern := range policy.ListPatterns() {
+		route, _ := policy.ReadRoute(pattern)
+		method, path, _ := strings.Cut(pattern, " ")
+		tenantID, code := ids.NewV7(), httpkit.ErrPlatformTenantRequired.Code
+		if path == "/kanri/v1/tenant" || strings.HasPrefix(path, "/kanri/v1/tenant/") {
+			tenantID, code = platformTenant, httpkit.ErrCustomerTokenRequired.Code
+			customerRoutes++
+		}
+		path = strings.NewReplacer("{name}", "kiroku", "{plan_id}", "starter").Replace(path)
+		path = regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(path, ids.NewV7().String())
+		req := httptest.NewRequest(method, path, strings.NewReader(requestBodies[pattern]))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "key")
+		req.Header.Set("Authorization", "Bearer "+authtest.Default().SignToken(authtest.Token{TenantID: tenantID, Subject: "person",
+			Scopes: []string{string(route.Permission)}, AuthMethods: []string{"pwd", "mfa"}, AuthTime: time.Now()}))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), string(code)) {
+			t.Errorf("%s: got %d, want 403 %s: %s", pattern, rec.Code, code, rec.Body)
+		}
+	}
+	if customerRoutes != 2 {
+		t.Errorf("customer routes = %d, want 2", customerRoutes)
+	}
+}
+
+var requestBodies = map[string]string{
+	"PUT /kanri/v1/tenant/extensions/{name}":        `{"enabled":false,"reason":"x"}`,
+	"POST /kanri/v1/plans":                          `{"id":"starter","name":"Starter"}`,
+	"POST /kanri/v1/plans/{plan_id}/versions":       `{"products":{}}`,
+	"POST /kanri/v1/tenants":                        `{"name":"A","plan_id":"starter","plan_version":1}`,
+	"PUT /kanri/v1/tenants/{tenant_id}/contract":    `{"plan_id":"starter","plan_version":1}`,
+	"POST /kanri/v1/tenants/{tenant_id}/suspend":    `{"reason":"fraud"}`,
+	"POST /kanri/v1/tenants/{tenant_id}/reactivate": `{}`,
+	"POST /kanri/v1/tenants/{tenant_id}/close":      `{"reason":"x"}`,
 }

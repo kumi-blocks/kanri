@@ -23,9 +23,10 @@ type AuditRegistryOutput struct {
 	Tombstoned  int
 }
 
-// AuditRegistry compares the topic with the database every 10 min (ADR 09 section 4.4): a tenant missing from the
-// topic or at another version is published again, and a removed tenant still there gets its tombstone again. It cures
-// even a topic lost and created again, with no manual step.
+// AuditRegistry compares the topic with the database when the worker starts and every 10 min (ADR 09 section 4.4): a
+// tenant missing from the topic or at another version than the database has is published again, unless its event is
+// still queued, and a removed tenant still there gets its tombstone again. It cures, with no manual step, a topic lost
+// and created again, an event the relay gave up on, and a migration that changed every tenant.
 type AuditRegistry struct {
 	deps AuditRegistryDeps
 }
@@ -40,21 +41,21 @@ func (uc *AuditRegistry) Execute(ctx context.Context) (AuditRegistryOutput, erro
 	if err != nil {
 		return out, err
 	}
-	published, err := uc.deps.Publication.ListPublishedVersions(ctx)
+	recorded, err := uc.deps.Publication.ListRecordedVersions(ctx)
 	if err != nil {
 		return out, err
 	}
 	var stale []ids.UUID
-	for _, p := range published {
-		version, present := inTopic[p.TenantID]
+	for _, r := range recorded {
+		version, present := inTopic[r.TenantID]
 		switch {
-		case p.Removed && present:
-			if err = uc.deps.Topic.PublishTombstone(ctx, p.TenantID); err != nil {
+		case r.Removed && present:
+			if err = uc.deps.Topic.PublishTombstone(ctx, r.TenantID); err != nil {
 				return out, err
 			}
 			out.Tombstoned++
-		case !p.Removed && version != p.Version:
-			stale = append(stale, p.TenantID)
+		case !r.Removed && !r.Queued && version != r.Version:
+			stale = append(stale, r.TenantID)
 		}
 	}
 	if len(stale) > 0 {

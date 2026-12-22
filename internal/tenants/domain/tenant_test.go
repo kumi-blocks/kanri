@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,7 +21,7 @@ var (
 )
 
 func newTenant() Tenant {
-	return NewTenant(ids.NewV7(), " Acme ", starter, nil, start)
+	return NewTenant(ids.NewV7(), " Acme ", tenancy.KindSaaS, Contract{Plan: starter}, start)
 }
 
 func assertCode(t *testing.T, err error, def errs.Definition) {
@@ -29,13 +31,20 @@ func assertCode(t *testing.T, err error, def errs.Definition) {
 	}
 }
 
-func TestNewTenantStartsProvisioningWithTheIncludedProduct(t *testing.T) {
+func TestNewTenantStartsProvisioningWithTheTrailOnAndNagareOff(t *testing.T) {
 	tenant := newTenant()
 	if tenant.Status != tenancy.StatusProvisioning || tenant.Version != 1 || tenant.Name != "Acme" {
 		t.Fatalf("tenant = %+v", tenant)
 	}
-	if got := commercial.ListProductNames(tenant.Products); len(got) != 3 || got[0] != "kiroku" || got[1] != "kura" || got[2] != "nagare" {
+	if got := commercial.ListProductNames(tenant.Products); len(got) != 1 || got[0] != "kura" {
 		t.Fatalf("products = %v", got)
+	}
+	record := tenant.BuildRecord()
+	if !record.IsExtensionOn("kiroku", start) || record.IsExtensionOn("nagare", start) || len(record.Extensions) != 2 {
+		t.Fatalf("extensions = %+v", record.Extensions)
+	}
+	if got := tenant.BuildIdentityState().Products; !slices.Equal(got, []string{"kiroku", "kura", "nagare"}) {
+		t.Fatalf("products in kagi = %v, want the products and every extension, on or off", got)
 	}
 	if tenant.Identity.DesiredVersion != 1 || tenant.Identity.PendingSince == nil {
 		t.Fatalf("identity = %+v", tenant.Identity)
@@ -67,7 +76,7 @@ func TestTransitionsFollowTheStateMachine(t *testing.T) {
 		t.Fatalf("purge_after = %v", tenant.PurgeAfter)
 	}
 	assertCode(t, tenant.Reactivate(start), ErrInvalidTransition)
-	_, err := tenant.ChangeContract(starter, nil, start)
+	_, err := tenant.ChangeContract(Contract{Plan: starter}, start)
 	assertCode(t, err, ErrInvalidTransition)
 	if tenant.Version != 5 || tenant.Identity.DesiredVersion != 5 {
 		t.Fatalf("every change bumps the record and Kagi: version %d desired %d", tenant.Version, tenant.Identity.DesiredVersion)
@@ -76,12 +85,12 @@ func TestTransitionsFollowTheStateMachine(t *testing.T) {
 
 func TestChangeContractBumpsOnlyWhatChanged(t *testing.T) {
 	tenant := newTenant()
-	changed, err := tenant.ChangeContract(starter, nil, start)
+	changed, err := tenant.ChangeContract(Contract{Plan: starter}, start)
 	if err != nil || changed || tenant.Version != 1 {
 		t.Fatalf("same contract: changed %v version %d %v", changed, tenant.Version, err)
 	}
 	faster := commercial.Overrides{"kura": {Rate: &tenancy.Rate{RPS: 500, Burst: 1000}}}
-	changed, err = tenant.ChangeContract(starter, faster, start)
+	changed, err = tenant.ChangeContract(Contract{Plan: starter, Overrides: faster}, start)
 	if err != nil || !changed || tenant.Version != 2 || tenant.Identity.DesiredVersion != 1 {
 		t.Fatalf("new rate: changed %v version %d desired %d %v", changed, tenant.Version, tenant.Identity.DesiredVersion, err)
 	}
@@ -89,7 +98,7 @@ func TestChangeContractBumpsOnlyWhatChanged(t *testing.T) {
 		t.Fatalf("kura = %+v", tenant.Products["kura"])
 	}
 	more := commercial.PlanVersion{PlanID: "starter", Version: 2, Products: map[string]commercial.ProductTerms{"kura": {}, "mado": {}}}
-	if changed, _ = tenant.ChangeContract(more, nil, start); !changed || tenant.Identity.DesiredVersion != 2 {
+	if changed, _ = tenant.ChangeContract(Contract{Plan: more}, start); !changed || tenant.Identity.DesiredVersion != 2 {
 		t.Fatalf("new product must reach Kagi: desired %d", tenant.Identity.DesiredVersion)
 	}
 }
@@ -119,4 +128,82 @@ func TestCloseRequestNeedsAnotherOperatorWithinOneDay(t *testing.T) {
 	}
 	_, err = NewCloseRequest(ids.NewV7(), "op-ana", "  ", start)
 	assertCode(t, err, errs.InvalidField)
+}
+
+func newBYOCTenant(t *testing.T) Tenant {
+	t.Helper()
+	contract := Contract{Plan: starter, EndsOn: new(Date("2027-12-31"))}
+	if err := contract.Validate(tenancy.KindBYOC); err != nil {
+		t.Fatal(err)
+	}
+	return NewTenant(ids.NewV7(), "Acme", tenancy.KindBYOC, contract, start)
+}
+
+func TestABYOCTenantHasOneRecordForUsAndAnotherForItsFile(t *testing.T) {
+	tenant := newBYOCTenant(t)
+
+	ours := tenant.BuildRecord()
+	if ours.Kind != tenancy.KindBYOC || len(ours.Products) != 0 || len(ours.Extensions) != 1 || !ours.Extensions["kiroku"].AlwaysOn {
+		t.Fatalf("record in our registry = %+v, want only the trail of its account", ours)
+	}
+	file := tenant.BuildFileRecord()
+	if file.Kind != "" || len(file.Products) != 1 || !file.Extensions["kiroku"].AlwaysOn || !file.Extensions["nagare"].AlwaysOn {
+		t.Fatalf("record of its file = %+v, want no kind, the products and both extensions", file)
+	}
+	if err := errors.Join(ours.Validate(), file.Validate()); err != nil {
+		t.Fatal(err)
+	}
+	if got := tenant.BuildIdentityState().Products; !slices.Equal(got, []string{"kiroku"}) {
+		t.Fatalf("products in kagi = %v", got)
+	}
+}
+
+func TestABYOCContractNeedsAnEnd(t *testing.T) {
+	assertCode(t, Contract{Plan: starter}.Validate(tenancy.KindBYOC), errs.InvalidField)
+	tenant := newBYOCTenant(t)
+	_, err := tenant.ChangeContract(Contract{Plan: starter}, start)
+	assertCode(t, err, errs.InvalidField)
+	if changed, err := tenant.ChangeContract(Contract{Plan: starter, EndsOn: new(Date("2028-12-31"))}, start); err != nil || changed || *tenant.ContractEndsOn != "2028-12-31" {
+		t.Fatalf("new end: changed %v %v %+v", changed, err, tenant)
+	}
+}
+
+func TestThePlatformTenantHasNoContractNorLifecycle(t *testing.T) {
+	tenant := NewPlatformTenant(ids.NewV7(), start)
+	if tenant.Status != tenancy.StatusActive || tenant.Plan != nil || tenant.Identity.DesiredVersion != tenant.Identity.AppliedVersion {
+		t.Fatalf("tenant = %+v", tenant)
+	}
+	record := tenant.BuildRecord()
+	if err := record.Validate(); err != nil || record.Kind != tenancy.KindPlatform || len(record.Products) != 0 || !record.Extensions["kiroku"].AlwaysOn {
+		t.Fatalf("record = %+v %v", record, err)
+	}
+	assertCode(t, tenant.Suspend(ReasonFraud, start), ErrTenantKindNotSupported)
+	assertCode(t, tenant.Reactivate(start), ErrTenantKindNotSupported)
+	assertCode(t, tenant.Close("end", start), ErrTenantKindNotSupported)
+	_, err := tenant.ChangeContract(Contract{Plan: starter}, start)
+	assertCode(t, err, ErrTenantKindNotSupported)
+	if tenant.Version != 1 {
+		t.Fatalf("version = %d", tenant.Version)
+	}
+}
+
+func TestOnlySaaSAndBYOCAreCreated(t *testing.T) {
+	for _, kind := range []tenancy.Kind{tenancy.KindPlatform, "", "other"} {
+		assertCode(t, ValidateKind(kind), errs.InvalidField)
+	}
+}
+
+func TestDatesOfAContract(t *testing.T) {
+	for _, raw := range []string{"", "2027-02-30", "31/12/2027", "2027-12-31T00:00:00Z"} {
+		_, err := ParseDate(raw)
+		assertCode(t, err, errs.InvalidField)
+	}
+	date, err := ParseDate("2027-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err := date.ComputeEndOfDay(30)
+	if err != nil || end.Format(time.RFC3339) != "2028-01-30T23:59:59Z" {
+		t.Fatalf("end = %v %v", end, err)
+	}
 }

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
@@ -11,6 +12,9 @@ func TestValidateProductsRefusesBadTerms(t *testing.T) {
 	cases := map[string]map[string]ProductTerms{
 		"empty":        {},
 		"product name": {"Kura": {}},
+		"not sold":     {"kura": {}, "mado": {}},
+		"kiroku":       {"kura": {}, "kiroku": {}},
+		"nagare":       {"nagare": {}},
 		"rate":         {"kura": {Rate: &tenancy.Rate{RPS: 0, Burst: 1}}},
 		"limit":        {"kura": {ResourceLimits: map[string]int64{"ledgers": -1}}},
 		"meter period": {"kura": {Meters: []Meter{{Name: "tx", Period: "year", QuotaPolicy: QuotaSoft}}}},
@@ -43,10 +47,8 @@ func TestResolveEntitlementsAppliesOverridesFieldByField(t *testing.T) {
 	if version.Products["kura"].ResourceLimits["ledgers"] != 5 {
 		t.Fatal("the plan version changed")
 	}
-	for _, name := range IncludedProducts {
-		if _, ok := got[name]; !ok {
-			t.Fatalf("%s is not included", name)
-		}
+	if names := ListProductNames(got); !slices.Equal(names, []string{"kura"}) {
+		t.Fatalf("products = %v, want only what the plan sells", names)
 	}
 	if err := ValidateOverrides(Overrides{"mado": {}}, version); !errs.HasCode(err, errs.InvalidField) {
 		t.Fatalf("override of a product outside the plan = %v", err)
@@ -56,15 +58,41 @@ func TestResolveEntitlementsAppliesOverridesFieldByField(t *testing.T) {
 	}
 }
 
-func TestResolveEntitlementsAddsNagareAndKirokuToAnyProduct(t *testing.T) {
-	version := PlanVersion{PlanID: "kiroku-only", Version: 1, Products: map[string]ProductTerms{
-		"kiroku": {ResourceLimits: map[string]int64{"exports": 3}},
-	}}
-	got := ResolveEntitlements(version, nil)
-	if names := ListProductNames(got); len(names) != 2 || names[0] != "kiroku" || names[1] != "nagare" {
-		t.Fatalf("products = %v, want kiroku and nagare", names)
+func TestAnExtensionTakesNoOverride(t *testing.T) {
+	version := PlanVersion{PlanID: "growth", Version: 1, Products: map[string]ProductTerms{"kura": {}},
+		Extensions: map[string]ExtensionTerms{"kiroku": {ResourceLimits: map[string]int64{"exports": 3}}}}
+	if err := ValidateOverrides(Overrides{"kiroku": {}}, version); !errs.HasCode(err, errs.InvalidField) {
+		t.Fatalf("override of an extension = %v", err)
 	}
-	if got["kiroku"].ResourceLimits["exports"] != 3 {
-		t.Fatalf("kiroku = %+v, the contracted terms were replaced by the included ones", got["kiroku"])
+}
+
+func TestValidateExtensionsTakesOnlyLimitsOfKnownExtensions(t *testing.T) {
+	cases := map[string]map[string]ExtensionTerms{
+		"product":  {"kura": {}},
+		"platform": {"mado": {}},
+		"rate":     {"nagare": {Rate: &tenancy.Rate{RPS: 0, Burst: 1}}},
+		"limit":    {"kiroku": {ResourceLimits: map[string]int64{"exports": -1}}},
+	}
+	for name, extensions := range cases {
+		if err := ValidateExtensions(extensions); !errs.HasCode(err, errs.InvalidField) {
+			t.Errorf("%s: error = %v", name, err)
+		}
+	}
+	for name, extensions := range map[string]map[string]ExtensionTerms{"absent": nil, "limits": {"nagare": {ResourceLimits: map[string]int64{"webhooks": 0}}}} {
+		if err := ValidateExtensions(extensions); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestResolveExtensionTermsListsEveryExtension(t *testing.T) {
+	version := PlanVersion{Extensions: map[string]ExtensionTerms{"kiroku": {ResourceLimits: map[string]int64{"exports": 3}}}}
+	got := ResolveExtensionTerms(version)
+	if len(got) != 2 || got["kiroku"].ResourceLimits["exports"] != 3 || got["nagare"].ResourceLimits == nil {
+		t.Fatalf("extensions = %+v", got)
+	}
+	got["kiroku"].ResourceLimits["exports"] = 9
+	if version.Extensions["kiroku"].ResourceLimits["exports"] != 3 {
+		t.Fatal("the plan version changed")
 	}
 }

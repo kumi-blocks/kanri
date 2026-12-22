@@ -24,7 +24,7 @@ const (
 // Registry is the outbox of kanri.tenant.v1 and its publication state. Only one replica publishes at a time, under
 // an advisory lock, so the single partition gets one order (ADR 13 section 4). The relay also publishes the
 // kanri.audit.v1 facts of the same outbox, each to its row's topic; the pending check and published_version only look
-// at the registry topic, so an audit fact never holds the heartbeat nor moves a tenant's version.
+// at tenants and at the registry topic, so an audit fact never holds the heartbeat nor moves a tenant's version.
 type Registry struct {
 	db          *pgtx.DB
 	topic       string
@@ -92,16 +92,33 @@ func (r *Registry) RunLocked(ctx context.Context, fn func(ctx context.Context) e
 	return locked, err
 }
 
-// HasPendingEvents ignores the messages the relay put in quarantine: they would hold the heartbeat back for good,
-// and the digest comes from published_version, which already leaves them out.
-func (r *Registry) HasPendingEvents(ctx context.Context) (bool, error) {
+// HasUnpublishedTenants also counts a tenant whose event the relay gave up on: the heartbeat tells consumers they know
+// every change, so it waits until the audit of the topic publishes that tenant again (ADR 41 section 3).
+func (r *Registry) HasUnpublishedTenants(ctx context.Context) (bool, error) {
 	var pending bool
-	err := r.db.ReadQuerier(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox WHERE published_at IS NULL AND topic = $1 AND attempts < $2)`,
-		r.topic, r.maxAttempts).Scan(&pending)
+	err := r.db.ReadQuerier(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenants WHERE removed_at IS NULL AND version > published_version)
+    OR EXISTS (SELECT 1 FROM outbox WHERE published_at IS NULL AND topic = $1 AND attempts < $2)`, r.topic, r.maxAttempts).Scan(&pending)
 	if err != nil {
-		return false, fmt.Errorf("postgres: read pending events: %w", err)
+		return false, fmt.Errorf("postgres: read unpublished tenants: %w", err)
 	}
 	return pending, nil
+}
+
+func (r *Registry) ListRecordedVersions(ctx context.Context) ([]domain.RecordedVersion, error) {
+	rows, err := r.db.ReadQuerier(ctx).Query(ctx, `SELECT t.id, t.version, t.removed_at IS NOT NULL, EXISTS (
+    SELECT 1 FROM outbox o WHERE o.tenant_id = t.id AND o.topic = $1 AND o.published_at IS NULL AND o.attempts < $2 AND o.aggregate_version = t.version)
+FROM tenants t ORDER BY t.id`, r.topic, r.maxAttempts)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list recorded versions: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.RecordedVersion, error) {
+		var v domain.RecordedVersion
+		return v, row.Scan(&v.TenantID, &v.Version, &v.Removed, &v.Queued)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list recorded versions: %w", err)
+	}
+	return list, nil
 }
 
 func (r *Registry) ListPublishedVersions(ctx context.Context) ([]domain.PublishedVersion, error) {

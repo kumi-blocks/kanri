@@ -25,11 +25,8 @@ func NewApproveClose(deps LifecycleDeps) *ApproveClose {
 	return &ApproveClose{deps: deps}
 }
 
-// Execute is the second operator: another subject, with MFA, within the request's 24 h. The tenant closes for good.
+// Execute is the second operator: another subject, within the request's 24 h. The tenant closes for good.
 func (uc *ApproveClose) Execute(ctx context.Context, in ApproveCloseInput) (domain.Tenant, error) {
-	if err := requireMFA(in.Actor); err != nil {
-		return domain.Tenant{}, err
-	}
 	return idempotency.Run(ctx, uc.deps.Idempotency, in.Request, func(ctx context.Context) (domain.Tenant, error) {
 		t, err := uc.deps.Tenants.LockTenant(ctx, in.TenantID)
 		if err != nil {
