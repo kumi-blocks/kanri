@@ -11,7 +11,6 @@ import (
 
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/kumi-blocks/kanri/internal/tenants/domain"
@@ -62,9 +61,6 @@ func TestTheVersionOfTheStateIsWhatMakesTheCallSafeToRepeat(t *testing.T) {
 }
 
 func TestTheCallContinuesTheTraceOfTheReconciliation(t *testing.T) {
-	previous := otel.GetTextMapPropagator()
-	otel.SetTextMapPropagator(propagation.TraceContext{})
-	t.Cleanup(func() { otel.SetTextMapPropagator(previous) })
 	const traceID = "0af7651916cd43dd8448eb211c80319c"
 	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": "00-" + traceID + "-b7ad6b7169203331-01"})
 

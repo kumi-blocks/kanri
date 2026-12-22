@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"github.com/kumi-blocks/libs/kumi-runtime/go/app"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 
@@ -59,7 +59,7 @@ func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 		Scopes: []string{ScopeTenantsWrite}, AuthStyle: oauth2.AuthStyleInHeader,
 		EndpointParams: url.Values{"audience": {cfg.Audience}},
 	}
-	base := &http.Client{Timeout: cfg.Timeout, Transport: otelhttp.NewTransport(http.DefaultTransport)}
+	base := &http.Client{Timeout: cfg.Timeout, Transport: app.NewTracedTransport(http.DefaultTransport)}
 	client := credentials.Client(context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient, base))
 	client.Timeout = cfg.Timeout
 	return &Client{base: strings.TrimRight(cfg.URL, "/"), http: client}, nil
