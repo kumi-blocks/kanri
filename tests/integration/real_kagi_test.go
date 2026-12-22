@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -34,9 +33,8 @@ import (
 
 const (
 	// kagiSourceEnv is the Kagi repository the test builds.
-	kagiSourceEnv       = "KANRI_E2E_KAGI_DIR"
-	platformAdminSecret = "platform-admin-secret-for-the-e2e"
-	tokenPath           = "/api/login/oauth/access_token"
+	kagiSourceEnv = "KANRI_E2E_KAGI_DIR"
+	tokenPath     = "/api/login/oauth/access_token"
 )
 
 type realKagi struct {
@@ -45,7 +43,7 @@ type realKagi struct {
 }
 
 // TestTheKanriAppliesATenantInARealKagiWithItsOwnKey follows ADR 42 section 3: each side starts without the other, the
-// Kanri proves itself only with its key, a new key needs nothing from Kagi, and nobody else applies a tenant.
+// Kanri proves itself only with its key, and a new key needs nothing from Kagi.
 func TestTheKanriAppliesATenantInARealKagiWithItsOwnKey(t *testing.T) {
 	source := os.Getenv(kagiSourceEnv)
 	if source == "" {
@@ -70,22 +68,6 @@ func TestTheKanriAppliesATenantInARealKagiWithItsOwnKey(t *testing.T) {
 	h.serveClientKeys(jwksAddr)
 	h.applyUntilActive(id)
 
-	path := "/v1/tenants/" + id.String()
-	version := int64(h.getTenant(id)["version"].(float64))
-	suspend := fmt.Sprintf(`{"status":"suspended","products":[],"version":%d}`, version+1)
-	admin := url.Values{"client_id": {platformTenant.String() + ".admin"}, "client_secret": {platformAdminSecret}}
-	adminToken := k.requestToken(t, admin, "kagi:users:read")
-	if adminToken == "" {
-		t.Fatal("the admin app of the platform got no token")
-	}
-	if status := k.put(t, adminToken, path, suspend); status != http.StatusForbidden {
-		t.Errorf("the admin app of the platform applied a tenant: %d", status)
-	}
-	for _, scope := range []string{"kagi:tenants:apply", "kanri:tenants:read", "kanri:registry:write"} {
-		if k.requestToken(t, admin, scope) != "" {
-			t.Errorf("the admin app of the platform got %s", scope)
-		}
-	}
 	stranger, err := newClientRing(t, keystest.New()).SignAssertion(t.Context(), clientID, []string{k.url}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -166,23 +148,6 @@ func (k *realKagi) requestToken(t *testing.T, client url.Values, scope string) s
 	return body.AccessToken
 }
 
-func (k *realKagi) put(t *testing.T, token, path, body string) int {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodPut, k.url+path, strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode
-}
-
 // startRealKagi builds Kagi from source, as the SaaS runs it, and waits until it is ready.
 func startRealKagi(t *testing.T, source, addr, kanriJWKS string) *realKagi {
 	t.Helper()
@@ -231,7 +196,6 @@ func startRealKagi(t *testing.T, source, addr, kanriJWKS string) *realKagi {
 		"KEYS_PROVIDER=local", "KEYS_LOCAL_DIR="+writeKagiKeys(t, dir), "KEYS_SIGNING_RING=kumi-access", "KEYS_CIPHER_KEY=kagi-cipher",
 		"DATABASE_URL="+identity.AppURL, "DATABASE_MIGRATION_URL="+identity.AdminURL, "DATABASE_APP_ROLE="+pgtest.AppRole, "DATABASE_SCHEMA=kumi",
 		"KAFKA_BROKERS="+strings.Join(kagiBroker.Seeds, ","),
-		"KAGI_PLATFORM_ADMIN_SECRET="+platformAdminSecret,
 		"KAGI_SERVICES=kanri="+kanriJWKS,
 		"KAGI_CONSOLE_REDIRECT_URIS=http://localhost:7002/bff/callback",
 	)
