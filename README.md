@@ -1,6 +1,6 @@
 # platform-kanri
 
-Binário do Kanri, o plano de controle da Kumi: tenants e o ciclo de vida deles, o catálogo de planos e o registro de tenants que os produtos leem. As decisões estão no ADR 09 e no ADR 13 do repositório `architecture`.
+Binário do Kanri, o plano de controle da Kumi: tenants e o ciclo de vida deles, o catálogo de planos, as licenças das instalações e o registro de tenants que os produtos leem. As decisões estão nos ADRs 09, 13, 39, 40 e 41 do repositório `architecture`.
 
 ## Objetivo
 
@@ -8,21 +8,50 @@ Binário do Kanri, o plano de controle da Kumi: tenants e o ciclo de vida deles,
 - Publicar o estado inteiro de cada tenant no tópico compactado `kanri.tenant.v1`. Cada produto lê esse registro pela `kumi-tenancy` e recusa sozinho o tenant que não pode atender (ADR 02).
 - Levar o estado do tenant ao Kagi, que cria e liga a organização e os apps de login.
 - Manter o catálogo de planos, em versões que nunca mudam depois de publicadas.
+- Guardar as licenças de cada instalação: rascunho a partir do contrato, registro do que foi assinado offline, histórico, cancelamento e download.
+- Deixar o cliente ligar e desligar as extensões do próprio tenant.
 
 O Kanri não guarda pessoas nem credenciais (são do Kagi) e não cria nada por tenant dentro dos produtos: os dados dos produtos ficam isolados por RLS na coluna `tid` (ADR 21).
 
 | Deployment | `RUN_MODE` | O que roda |
 |---|---|---|
 | `platform-kanri-api` | `api` | as rotas `/kanri/v1/...` |
-| `platform-kanri-worker` | `worker` | relay do outbox para `kanri.tenant.v1` e `kanri.audit.v1`, batimento a cada 30 s, remoção 90 dias após o encerramento, conferência do tópico a cada 10 min e reconciliação com o Kagi |
+| `platform-kanri-worker` | `worker` | relay do outbox para `kanri.tenant.v1` e `kanri.audit.v1`, batimento a cada 30 s, remoção 90 dias após o encerramento, conferência do tópico no início e a cada 10 min e reconciliação com o Kagi |
 
 `RUN_MODE=all` roda os dois no mesmo processo. O `worker` cria o tópico do registro (compactado, 1 partição) e não sobe se ele existir com outra configuração; cria também `kanri.audit.v1` (3 partições, 7 dias) se ele não existir.
 
+O batimento só sai quando o tópico tem a última versão de todo tenant. A conferência compara a versão do banco com a do tópico e publica de novo o que ficou para trás, inclusive um evento que o relay pôs em quarentena.
+
+## Tipos de tenant
+
+| `kind` | O que é | No `kanri.tenant.v1` |
+|---|---|---|
+| `saas` | cliente do nosso SaaS (padrão) | os produtos do contrato e as duas extensões com as janelas |
+| `byoc` | cliente que roda a própria instalação; exige `contract_ends_on` | nenhum produto e só o `kiroku`, sempre ligado, para a trilha da conta |
+| `platform` | a própria Kumi, com o id de `KANRI_PLATFORM_TENANT_ID` | o mesmo do `byoc` |
+
+O tipo nunca muda. A linha `platform` nasce no início do processo, sem plano nem ciclo de vida, e fica fora da listagem de tenants.
+
+## Extensões
+
+Nagare e Kiroku são extensões, não produtos (ADR 41). Vêm com qualquer contrato: o plano só põe limites nelas, e uma extensão dentro de `products` é recusada. Um tenant novo nasce com o Kiroku ligado e o Nagare desligado.
+
+Só o admin do cliente liga e desliga, em `PUT /kanri/v1/tenant/extensions/{name}`, e a mudança vale 2 minutos depois. O operador da Kumi vê o estado e não tem rota para mudá-lo. No `byoc` e no `platform` elas não têm botão (`KANRI-0012`). O estado vai no registro como janelas `from`/`to`; janela fechada há mais de 30 dias sai, e há no máximo 100 por extensão.
+
+## Licenças
+
+O Kanri não assina (fase A do ADR 39). O caminho é:
+
+1. `GET .../licenses/draft` entrega um zip com `claims.json` e, no `byoc`, `tenants.json`, montados do contrato.
+2. A CLI assina offline: `kumi-license sign -draft draft.zip -out license.jwt KEY`.
+3. `POST .../licenses/register` confere a assinatura com as chaves embutidas no binário, refaz as claims e o arquivo a partir da linha do tenant e recusa qualquer diferença (`KANRI-0009`). Do token só vêm o `license_id` e o `not_before`, este de até 7 dias atrás. A licença anterior vira substituída na mesma transação.
+4. O operador ou o cliente baixa o pacote com `license.jwt` e `tenants.json`, nos bytes guardados. Os dois se instalam juntos.
+
+A licença vence 30 dias depois do fim do contrato e nunca passa de 13 meses. Cancelar bloqueia o download e marca o histórico: o arquivo já instalado vale até vencer. A tabela `licenses` só recebe linhas; um trigger recusa alterar ou apagar.
+
 ## Auditoria
 
-Toda mudança grava, na mesma transação, um fato `kanri.audit.recorded.v1` no outbox (ADR 23), que o Kiroku lê de `kanri.audit.v1`. O fato vai para a trilha do tenant alvo; o que não tem tenant alvo (planos) vai para a do tenant de plataforma. Quando um operador da Kumi age sobre um tenant de cliente, o fato leva o bloco `operator` (`sub`, nome do claim `name`, papel `kumi_operator`, motivo, MFA e, no encerramento, quem aprovou), nunca e-mail nem telefone. O ator vai nos headers `ce_actorid` e `ce_actortype`; os laços do `worker` agem como `system` `kanri`. Não há mais tabela `audit_log`.
-
-Todo tenant com algum produto recebe `nagare` e `kiroku` incluídos.
+Toda mudança grava, na mesma transação, um fato `kanri.audit.recorded.v1` no outbox (ADR 23), que o Kiroku lê de `kanri.audit.v1`. O fato vai para a trilha do tenant alvo; o que não tem tenant alvo (planos) vai para a do tenant de plataforma. O ato de um operador da Kumi sobre um tenant de cliente vai para as duas, um fato em cada, com o bloco `operator` (`sub`, papel `kumi_operator`, motivo, MFA e, no encerramento, quem aprovou), nunca e-mail nem telefone; o nome do operador vai só no rótulo do ator. Todo evento de licença, inclusive cada download, também vai para as duas, e na da plataforma sem o nome da pessoa do cliente. Ligar ou desligar uma extensão vai para a trilha do cliente, com o motivo. O ator vai nos headers `ce_actorid` e `ce_actortype`; os laços do `worker` agem como `system` `kanri`. Não há mais tabela `audit_log`.
 
 ## Contrato
 
@@ -30,24 +59,30 @@ Code-first com huma (ADR 10). O documento `api/openapi/kanri.v1.yaml` é gerado 
 
 ## API
 
-As rotas de operação só aceitam token do tenant de plataforma (`KANRI_PLATFORM_TENANT_ID`); um token de cliente recebe 403 `KANRI-0001`. Toda escrita exige `Idempotency-Key`.
+As rotas de operação só aceitam token do tenant de plataforma (`KANRI_PLATFORM_TENANT_ID`); um token de cliente recebe 403 `KANRI-0001`. As rotas em `/kanri/v1/tenant` são do cliente e só alcançam o tenant do token. Toda escrita exige `Idempotency-Key`.
+
+Com a marca `fresh_mfa` (ADR 40), a rota exige segundo fator nos últimos 10 minutos: sem ele responde 401 `KUMI-0002` com o desafio, e um token de app recebe 403 `KUMI-0004`.
 
 | Rota | Escopo | Observação |
 |---|---|---|
-| `POST /kanri/v1/plans`, `POST .../plans/{plan_id}/versions` | `kanri:plans:write` | versão publicada nunca muda |
+| `POST /kanri/v1/plans`, `POST .../plans/{plan_id}/versions` | `kanri:plans:write` | `fresh_mfa`; versão publicada nunca muda |
 | `GET /kanri/v1/plans`, `GET .../plans/{plan_id}` | `kanri:plans:read` | |
-| `POST /kanri/v1/tenants`, `PUT .../tenants/{tenant_id}/contract` | `kanri:tenants:write` | o tenant nasce em `provisioning` |
+| `POST /kanri/v1/tenants`, `PUT .../tenants/{tenant_id}/contract` | `kanri:tenants:write` | `fresh_mfa`; o tenant nasce em `provisioning` |
 | `GET /kanri/v1/tenants`, `GET .../tenants/{tenant_id}` | `kanri:tenants:read` | paginação por `after` |
-| `POST .../{tenant_id}/suspend`, `/reactivate`, `/close`, `/close/approve` | `kanri:tenants:lifecycle` | exige `mfa` no `amr`; encerrar exige dois operadores em 24 h |
+| `POST .../{tenant_id}/suspend`, `/reactivate`, `/close`, `/close/approve` | `kanri:tenants:lifecycle` | `fresh_mfa`; encerrar exige dois operadores em 24 h |
 | `POST /kanri/v1/registry/republish` | `kanri:registry:write` | publica todos os tenants de novo |
-| `GET .../tenants/{tenant_id}/registry-file` | `kanri:licenses:read` | o `tenants.json` do BYOC (`TENANCY_FEED=file`) |
+| `GET /kanri/v1/licenses` | `kanri:licenses:read` | as que vencem em `expiring_within_days` (60), com as vencidas |
+| `GET .../{tenant_id}/licenses`, `/licenses/draft`, `/licenses/{license_id}/package` | `kanri:licenses:read` | |
+| `POST .../{tenant_id}/licenses/register`, `/licenses/{license_id}/cancel` | `kanri:licenses:issue` | `fresh_mfa` |
 | `GET /kanri/v1/tenant` | `kanri:tenant:read` | o tenant do próprio token, para o cliente |
+| `PUT /kanri/v1/tenant/extensions/{name}` | `kanri:extensions:write` | `fresh_mfa`; vale 2 min depois |
+| `GET /kanri/v1/tenant/licenses`, `/licenses/{license_id}/package` | `kanri:tenant_licenses:read` | só as do próprio tenant |
 
-O bloco `x-kumi-scopes` na raiz do contrato (ADR 32) declara cada escopo com descrição, rótulo da página do console (`en` e `pt`) e marcas, e é a fonte do catálogo do Kagi. Cada módulo declara os seus no `Register` (`ListScopes` em `tenants/httpapi` e `commercial/httpapi`). Todo escopo das rotas de operador (`KANRI-0001`) é `platform_only`, e `kanri:tenants:lifecycle` também é `step_up`. `TestScopeBlockDeclaresExactlyTheScopesTheRoutesRequire` reprova escopo usado sem declaração e escopo declarado sem rota, e `TestPlatformOnlyMarksTheScopesOfTheOperatorRoutes` amarra a marca às rotas de operador.
+O bloco `x-kumi-scopes` na raiz do contrato (ADR 32) declara cada escopo com descrição, rótulo da página do console (`en` e `pt`) e marcas, e é a fonte do catálogo do Kagi. Cada módulo declara os seus no `Register` (`ListScopes` em `tenants/httpapi`, `commercial/httpapi` e `licensing/httpapi`). Todo escopo das rotas de operador (`KANRI-0001`) é `platform_only`. `TestScopeBlockDeclaresExactlyTheScopesTheRoutesRequire` reprova escopo usado sem declaração e escopo declarado sem rota, e `TestPlatformOnlyMarksTheScopesOfTheOperatorRoutes` amarra a marca às rotas de operador. `TestEveryMarkedRouteAnswersTheChallenge` reprova uma rota com `fresh_mfa` que não responde o desafio.
 
 ## Kagi
 
-O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (client credentials, escopo `kagi:tenants:write`). 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. Sem `KAGI_URL`, o `worker` avisa e um tenant novo fica em `provisioning`.
+O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (client credentials, escopo `kagi:tenants:write`). `products` são os produtos do contrato mais as extensões que o tenant pode ter, ligadas ou não: ligar ou desligar uma não chama o Kagi. 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. Sem `KAGI_URL`, o `worker` avisa e um tenant novo fica em `provisioning`.
 
 ## Rodar
 
@@ -86,7 +121,9 @@ Métricas do `worker`: `kanri_identity_pending` e `kanri_identity_oldest_pending
 
 O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge no `develop`. A integração roda pelo `integration.yml`, disparado à mão (`workflow_dispatch`).
 
-`make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, a remoção após 90 dias, a perda do tópico, a idempotência e as falhas do Kagi.
+`make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, a remoção após 90 dias, a perda do tópico, a quarentena, a idempotência, as falhas do Kagi, a migração de um banco com tenants, as extensões, as licenças e o isolamento entre tenants.
+
+`TestTheCLISignsTheDraft` leva o rascunho à CLI de verdade quando `KUMI_LICENSE_CLI` aponta para um binário do `kumi-license`; sem ela, é pulado.
 
 ## ADRs
 
@@ -97,4 +134,7 @@ O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge n
 - [22: Chave de assinatura da licença e pacote do BYOC](https://github.com/kumi-blocks/architecture/blob/develop/adr/22-chave-da-licenca-e-pacote-do-byoc.md)
 - [23: Kiroku, a trilha de auditoria do cliente](https://github.com/kumi-blocks/architecture/blob/develop/adr/23-kiroku-trilha-de-auditoria-do-cliente.md)
 - [32: Escopos, profiles e áreas do console](https://github.com/kumi-blocks/architecture/blob/develop/adr/32-escopos-perfis-e-areas-do-console.md)
+- [39: Licença emitida, renovada e guardada pelo Kanri; o formato continua JWS ES256](https://github.com/kumi-blocks/architecture/blob/develop/adr/39-licenca-emitida-e-guardada-pelo-kanri.md)
+- [40: MFA recente em contrato, planos e licenças, imposta pela API](https://github.com/kumi-blocks/architecture/blob/develop/adr/40-mfa-recente-imposta-pela-api.md)
+- [41: Nagare e Kiroku são extensões que o cliente liga e desliga](https://github.com/kumi-blocks/architecture/blob/develop/adr/41-nagare-e-kiroku-sao-extensoes.md)
 - [10: Documentação de API](https://github.com/kumi-blocks/architecture/blob/develop/adr/10-documentacao-de-api.md)
