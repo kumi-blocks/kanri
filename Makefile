@@ -21,7 +21,7 @@ test:
 
 test-integration: export DOCKER_HOST ?= $(shell docker context inspect --format '{{.Endpoints.docker.Host}}')
 test-integration:
-	go test -tags integration -race -count=1 -timeout 10m ./tests/integration/...
+	go test -tags integration -race -count=1 -timeout 20m ./tests/integration/...
 
 lint: migrate-lint api-lint
 	test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
@@ -59,7 +59,7 @@ $(SQUAWK):
 	mv $@.tmp $@
 
 openapi:
-	go test ./internal/platform/bootstrap -run TestCommittedSpec -count=1 -update
+	go test ./internal/platform/bootstrap -run TestCommitted -count=1 -update
 
 api-lint:
 	go test ./internal/platform/bootstrap -count=1

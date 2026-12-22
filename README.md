@@ -59,9 +59,11 @@ Code-first com huma (ADR 10). O documento `api/openapi/kanri.v1.yaml` é gerado 
 
 ## API
 
-As rotas de operação só aceitam token do tenant de plataforma (`KANRI_PLATFORM_TENANT_ID`); um token de cliente recebe 403 `KANRI-0001`. As rotas em `/kanri/v1/tenant` são do cliente e só alcançam o tenant do token. Toda escrita exige `Idempotency-Key`.
+Quem pode chamar cada rota está no escopo dela (ADR 42), e a `kumi-auth` recusa os outros com 403 `KUMI-0004`. As rotas de operação são só de `operator`, uma pessoa do tenant da plataforma: um app não as chama, nem para ler. As rotas em `/kanri/v1/tenant` são de qualquer tenant e só alcançam o do token. Toda escrita exige `Idempotency-Key`. A matriz completa está em `api/openapi/kanri.v1.access.csv`.
 
-Com a marca `fresh_mfa` (ADR 40), a rota exige segundo fator nos últimos 10 minutos: sem ele responde 401 `KUMI-0002` com o desafio, e um token de app recebe 403 `KUMI-0004`.
+Com `KUMI_INSTALLATION=byoc`, as rotas que agem sobre outro tenant (`tenant: customers`) não existem e respondem 404.
+
+Com a marca `fresh_mfa` (ADR 40), a rota exige segundo fator nos últimos 10 minutos: sem ele responde 401 `KUMI-0002` com o desafio.
 
 | Rota | Escopo | Observação |
 |---|---|---|
@@ -79,11 +81,17 @@ Com a marca `fresh_mfa` (ADR 40), a rota exige segundo fator nos últimos 10 min
 | `PUT /kanri/v1/tenant/extensions/{name}` | `kanri:extensions:write` | `fresh_mfa`; vale 2 min depois |
 | `GET /kanri/v1/tenant/licenses`, `/licenses/{license_id}/package` | `kanri:tenant_licenses:read` | só as do próprio tenant |
 
-O bloco `x-kumi-scopes` na raiz do contrato (ADR 32) declara cada escopo com descrição, rótulo da página do console (`en` e `pt`) e marcas, e é a fonte do catálogo do Kagi. Cada módulo declara os seus no `Register` (`ListScopes` em `tenants/httpapi`, `commercial/httpapi` e `licensing/httpapi`). Todo escopo das rotas de operador (`KANRI-0001`) é `platform_only`. `TestScopeBlockDeclaresExactlyTheScopesTheRoutesRequire` reprova escopo usado sem declaração e escopo declarado sem rota, e `TestPlatformOnlyMarksTheScopesOfTheOperatorRoutes` amarra a marca às rotas de operador. `TestEveryMarkedRouteAnswersTheChallenge` reprova uma rota com `fresh_mfa` que não responde o desafio.
+O bloco `x-kumi-scopes` na raiz do contrato (ADR 32) declara cada escopo com descrição, rótulo da página do console (`en` e `pt`), quem pode chamar (`callers`), sobre qual tenant (`tenant`, ADR 42) e marcas, e é a fonte do catálogo do Kagi. Cada módulo declara os seus no `Register` (`ListScopes` em `tenants/httpapi`, `commercial/httpapi` e `licensing/httpapi`). O processo não sobe com escopo usado sem declaração, escopo declarado sem rota ou declaração que fere as regras 1 a 6 do ADR 42. `TestEveryRouteRefusesWhoItsScopeDoesNotTake` manda a toda rota um token de cada tipo de chamador, nas duas instalações, e `TestOnlyKumiAuthTellsCallersApart` reprova código que decide sozinho quem chama.
 
 ## Kagi
 
-O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (client credentials, sem pedir escopo: o Kagi dá ao Kanri os que o citam em `callers`). `products` são os produtos do contrato mais as extensões que o tenant pode ter, ligadas ou não: ligar ou desligar uma não chama o Kagi. 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. Sem `KAGI_URL`, o `worker` avisa e um tenant novo fica em `provisioning`.
+O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}`, com o escopo `kagi:tenants:apply`, que só o Kanri tem. `products` são os produtos do contrato mais as extensões que o tenant pode ter, ligadas ou não: ligar ou desligar uma não chama o Kagi. 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. Sem `KAGI_URL`, o Kanri avisa e um tenant novo fica em `provisioning`.
+
+O Kanri prova quem é com a própria chave (`private_key_jwt`, ADR 42 seção 3), sem segredo partilhado. O anel `kanri-client` do `kumi-keys` assina, e a parte pública sai em `GET /.well-known/jwks.json`, sem token. O endereço é só do cluster: fica fora de `/kanri`, o único caminho da rota pública. O Kagi o lê de `KAGI_SERVICES` (`kanri=<endereço>`).
+
+- **Primeira subida:** nenhum dos dois espera pelo outro. O provedor de chaves cria o anel, ou o ambiente o entrega (`local`). O Kanri tenta de novo até o Kagi responder, e o Kagi só busca as chaves quando o Kanri pede o primeiro token.
+- **Rotação:** crie uma versão nova no anel. Ela entra no JWKS na hora e assina depois de 5 minutos, sem mudança no Kagi. Tire a antiga uma hora depois, o cache do JWKS no Kagi.
+- **Chave vazada:** tire a versão do anel e revogue o `client_id` do Kanri em `kagi.access.v1`.
 
 ## Rodar
 
@@ -93,19 +101,21 @@ O perfil `local` (`config/local.env`) usa o Postgres e o Redpanda do ambiente de
 make run              # build, migrate up e o processo, com KUMI_ENV=local
 ```
 
-`make migrate` e `make migrate-status` rodam só as migrações. `make openapi` regrava `api/openapi/kanri.v1.yaml`. O segredo do cliente do Kagi (`KAGI_CLIENT_SECRET`) vem só do ambiente.
+`make migrate` e `make migrate-status` rodam só as migrações. `make openapi` regrava `api/openapi/kanri.v1.yaml` e a matriz `api/openapi/kanri.v1.access.csv`.
 
 ## Configuração
 
 | Variável | Padrão | Uso |
 |---|---|---|
 | `DATABASE_URL` | obrigatória | Postgres do Kanri |
+| `KUMI_INSTALLATION` | obrigatória | `saas` ou `byoc` (ADR 42). `byoc` não aceita `KAGI_URL` |
 | `KANRI_PLATFORM_TENANT_ID` | obrigatória | `tid` dos operadores da Kumi |
 | `KAFKA_BROKERS` | obrigatória | brokers do tópico do registro e do tópico de revogação do Kagi |
 | `KANRI_TOPIC` | `kanri.tenant.v1` | tópico do registro |
 | `KANRI_TOPIC_REPLICATION` | `3` | replicação na criação do tópico |
 | `KANRI_RELAY_INTERVAL`, `KANRI_CHECKPOINT_EVERY`, `KANRI_TOPIC_AUDIT_EVERY`, `KANRI_IDENTITY_INTERVAL` | `1s`, `30s`, `10m`, `1s` | ciclos do `worker` |
-| `KAGI_URL`, `KAGI_TOKEN_URL`, `KAGI_CLIENT_ID`, `KAGI_CLIENT_SECRET`, `KAGI_AUDIENCE`, `KAGI_TIMEOUT` | vazio, `kagi`, `5s` | cliente do Kagi; o segredo só por variável de ambiente |
+| `KAGI_URL`, `KAGI_TOKEN_URL`, `KAGI_CLIENT_ID`, `KAGI_AUDIENCE`, `KAGI_TIMEOUT` | vazio, `kagi`, `5s` | cliente do Kagi; o `KAGI_CLIENT_ID` é `<tenant da plataforma>.kanri` |
+| `KANRI_CLIENT_SIGNING_RING`, `KEYS_*` | `kanri-client` | anel da chave do Kanri e o provedor dele (`kumi-keys`), só com `KAGI_URL` |
 | `AUTH_*` | | verificação do token (`kumi-auth/guard`). O `/readyz` só responde 200 depois de ler `kagi.access.v1`, que precisa existir |
 | `API_DOCS_MODE` | `public` | `public`, `protected` ou `off` |
 | `AUDIT_ACCESS_READS`, `AUDIT_SETTINGS_TOPIC`, `AUDIT_DEFAULT_READS` | `off`, `kiroku.settings.v1`, `sensitive` | registro de acesso para o Kiroku (`kumi-auth/accessaudit`); com `kiroku` lê a política de `KAFKA_BROKERS` |
@@ -121,6 +131,8 @@ Métricas do `worker`: `kanri_identity_pending` e `kanri_identity_oldest_pending
 | `make test-integration` | integração em `tests/integration` | Docker |
 
 O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge no `develop`. A integração roda pelo `integration.yml`, disparado à mão (`workflow_dispatch`).
+
+`TestTheKanriAppliesATenantInARealKagiWithItsOwnKey` compila e sobe o Kagi de verdade quando `KANRI_E2E_KAGI_DIR` aponta para o repositório dele, como o `integration.yml` faz; sem ela, é pulado.
 
 `make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, a remoção após 90 dias, a perda do tópico, a quarentena, a idempotência, as falhas do Kagi, a migração de um banco com tenants, as extensões, as licenças e o isolamento entre tenants.
 
@@ -138,4 +150,5 @@ O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge n
 - [39: Licença emitida, renovada e guardada pelo Kanri; o formato continua JWS ES256](https://github.com/kumi-blocks/architecture/blob/develop/adr/39-licenca-emitida-e-guardada-pelo-kanri.md)
 - [40: MFA recente em contrato, planos e licenças, imposta pela API](https://github.com/kumi-blocks/architecture/blob/develop/adr/40-mfa-recente-imposta-pela-api.md)
 - [41: Nagare e Kiroku são extensões que o cliente liga e desliga](https://github.com/kumi-blocks/architecture/blob/develop/adr/41-nagare-e-kiroku-sao-extensoes.md)
+- [42: Um padrão único de acesso](https://github.com/kumi-blocks/architecture/blob/develop/adr/42-padrao-unico-de-acesso.md)
 - [10: Documentação de API](https://github.com/kumi-blocks/architecture/blob/develop/adr/10-documentacao-de-api.md)
