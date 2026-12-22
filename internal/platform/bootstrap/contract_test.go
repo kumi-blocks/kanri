@@ -65,8 +65,8 @@ func TestEveryRouteHasOneScopeUnderTheKanriPrefix(t *testing.T) {
 			t.Errorf("route %s is outside /kanri/v1", pattern)
 		}
 	}
-	want := []auth.Permission{"kanri:extensions:write", "kanri:plans:read", "kanri:plans:write", "kanri:registry:write",
-		"kanri:tenant:read", "kanri:tenants:lifecycle", "kanri:tenants:read", "kanri:tenants:write"}
+	want := []auth.Permission{"kanri:extensions:write", "kanri:licenses:issue", "kanri:licenses:read", "kanri:plans:read", "kanri:plans:write", "kanri:registry:write",
+		"kanri:tenant:read", "kanri:tenant_licenses:read", "kanri:tenants:lifecycle", "kanri:tenants:read", "kanri:tenants:write"}
 	if got := policy.ListPermissions(); !slices.Equal(got, want) {
 		t.Errorf("permissions = %v, want %v", got, want)
 	}
@@ -167,7 +167,7 @@ func TestPlatformOnlyMarksTheScopesOfTheOperatorRoutes(t *testing.T) {
 // TestFreshMFAMarksTheScopesThatChangeATenantAPlanOrALicense is the table of ADR 40: a write scope left out of it is a
 // decision to take there, not here.
 func TestFreshMFAMarksTheScopesThatChangeATenantAPlanOrALicense(t *testing.T) {
-	want := []string{"kanri:extensions:write", "kanri:plans:write", "kanri:tenants:lifecycle", "kanri:tenants:write"}
+	want := []string{"kanri:extensions:write", "kanri:licenses:issue", "kanri:plans:write", "kanri:tenants:lifecycle", "kanri:tenants:write"}
 	var got []string
 	for _, scope := range readScopeContract(t).Scopes.Scopes {
 		if slices.Contains(scope.Marks, httpkit.MarkFreshMFA) {
@@ -248,18 +248,20 @@ func TestNoRouteTakesTheTokenOfTheOtherSide(t *testing.T) {
 			t.Errorf("%s: got %d, want 403 %s: %s", pattern, rec.Code, code, rec.Body)
 		}
 	}
-	if customerRoutes != 2 {
-		t.Errorf("customer routes = %d, want 2", customerRoutes)
+	if customerRoutes != 4 {
+		t.Errorf("customer routes = %d, want 4", customerRoutes)
 	}
 }
 
 var requestBodies = map[string]string{
-	"PUT /kanri/v1/tenant/extensions/{name}":        `{"enabled":false,"reason":"x"}`,
-	"POST /kanri/v1/plans":                          `{"id":"starter","name":"Starter"}`,
-	"POST /kanri/v1/plans/{plan_id}/versions":       `{"products":{}}`,
-	"POST /kanri/v1/tenants":                        `{"name":"A","plan_id":"starter","plan_version":1}`,
-	"PUT /kanri/v1/tenants/{tenant_id}/contract":    `{"plan_id":"starter","plan_version":1}`,
-	"POST /kanri/v1/tenants/{tenant_id}/suspend":    `{"reason":"fraud"}`,
-	"POST /kanri/v1/tenants/{tenant_id}/reactivate": `{}`,
-	"POST /kanri/v1/tenants/{tenant_id}/close":      `{"reason":"x"}`,
+	"PUT /kanri/v1/tenant/extensions/{name}":                          `{"enabled":false,"reason":"x"}`,
+	"POST /kanri/v1/plans":                                            `{"id":"starter","name":"Starter"}`,
+	"POST /kanri/v1/plans/{plan_id}/versions":                         `{"products":{}}`,
+	"POST /kanri/v1/tenants":                                          `{"name":"A","plan_id":"starter","plan_version":1}`,
+	"PUT /kanri/v1/tenants/{tenant_id}/contract":                      `{"plan_id":"starter","plan_version":1}`,
+	"POST /kanri/v1/tenants/{tenant_id}/suspend":                      `{"reason":"fraud"}`,
+	"POST /kanri/v1/tenants/{tenant_id}/reactivate":                   `{}`,
+	"POST /kanri/v1/tenants/{tenant_id}/close":                        `{"reason":"x"}`,
+	"POST /kanri/v1/tenants/{tenant_id}/licenses/register":            `{"token":"x","reason":"x"}`,
+	"POST /kanri/v1/tenants/{tenant_id}/licenses/{license_id}/cancel": `{"reason":"x"}`,
 }

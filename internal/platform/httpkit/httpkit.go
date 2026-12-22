@@ -46,7 +46,7 @@ type Register func(api huma.API)
 // scheme kumi-auth reads. Every route lives under /kanri (ADR 05 item 3).
 func NewConfig() huma.Config {
 	config := huma.DefaultConfig("Kumi Kanri API", "1.0.0")
-	config.Info.Description = "Control plane of Kumi: tenants, their lifecycle, plans and the tenant registry."
+	config.Info.Description = "Control plane of Kumi: tenants, their lifecycle, plans, licenses and the tenant registry."
 	config.Info.License = &huma.License{Name: "Proprietary", Identifier: "LicenseRef-Proprietary"}
 	config.Info.Contact = &huma.Contact{Name: "Kumi", URL: "https://kumi.dev"}
 	config.Servers = []*huma.Server{{URL: "https://api.kumi.dev", Description: "Edge"}}
@@ -57,6 +57,7 @@ func NewConfig() huma.Config {
 		{Name: "Tenants", Description: "Tenants and their lifecycle."},
 		{Name: "Registry", Description: "The tenant registry the products read."},
 		{Name: "Extensions", Description: "Nagare and Kiroku, turned on and off by the customer."},
+		{Name: "Licenses", Description: "Licenses of the installations: drafted, registered, listed and downloaded."},
 		{Name: "Plans", Description: "Plans and their immutable versions."},
 	}
 	config.DocsPath = ""

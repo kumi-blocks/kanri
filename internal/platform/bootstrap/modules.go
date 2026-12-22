@@ -7,12 +7,18 @@ import (
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-license/go/license"
 
 	commercialpg "github.com/kumi-blocks/kanri/internal/commercial/adapters/postgres"
 	commercialcmd "github.com/kumi-blocks/kanri/internal/commercial/command"
 	commercial "github.com/kumi-blocks/kanri/internal/commercial/domain"
 	commercialapi "github.com/kumi-blocks/kanri/internal/commercial/httpapi"
 	commercialq "github.com/kumi-blocks/kanri/internal/commercial/query"
+	licensingpg "github.com/kumi-blocks/kanri/internal/licensing/adapters/postgres"
+	licensingcmd "github.com/kumi-blocks/kanri/internal/licensing/command"
+	licensing "github.com/kumi-blocks/kanri/internal/licensing/domain"
+	licensingapi "github.com/kumi-blocks/kanri/internal/licensing/httpapi"
+	licensingq "github.com/kumi-blocks/kanri/internal/licensing/query"
 	"github.com/kumi-blocks/kanri/internal/platform/audit"
 	"github.com/kumi-blocks/kanri/internal/platform/httpkit"
 	"github.com/kumi-blocks/kanri/internal/platform/idempotency"
@@ -29,6 +35,7 @@ func ListCatalog() []errs.Definition {
 	return []errs.Definition{
 		httpkit.ErrPlatformTenantRequired, domain.ErrInvalidTransition, domain.ErrCloseNotApproved,
 		domain.ErrTenantNotFound, domain.ErrTenantKindNotSupported, commercial.ErrPlanNotFound, commercial.ErrPlanExists, httpkit.ErrCustomerTokenRequired,
+		licensing.ErrContractMismatch, licensing.ErrLicenseNotFound, licensing.ErrLicenseNotAvailable, licensing.ErrTokenRejected,
 		errs.IdempotencyKeyRequired, errs.IdempotencyKeyReused, errs.IdempotencyInProgress, errs.InvalidField, errs.InvalidCursor,
 		errs.Conflict,
 	}
@@ -40,17 +47,21 @@ type Modules struct {
 	DB        *pgtx.DB
 	Tenants   *tenantspg.Store
 	Plans     *commercialpg.Store
+	Licenses  *licensingpg.Store
 	Registry  *tenantspg.Registry
 	Lifecycle tenantscmd.LifecycleDeps
-	Clock     clock.Clock
-	Logger    *slog.Logger
+	// Verifier trusts the license keys of the binary; Kanri registers only what a product would accept.
+	Verifier *license.Verifier
+	Clock    clock.Clock
+	Logger   *slog.Logger
 }
 
-func NewModules(db *pgtx.DB, topic string, platform ids.UUID, c clock.Clock, logger *slog.Logger) *Modules {
+func NewModules(db *pgtx.DB, topic string, platform ids.UUID, verifier *license.Verifier, c clock.Clock, logger *slog.Logger) *Modules {
 	tenants := tenantspg.NewStore(db)
 	registry := tenantspg.NewRegistry(db, topic)
 	return &Modules{
-		DB: db, Tenants: tenants, Plans: commercialpg.NewStore(db), Registry: registry, Clock: c, Logger: logger,
+		DB: db, Tenants: tenants, Plans: commercialpg.NewStore(db), Licenses: licensingpg.NewStore(db), Registry: registry,
+		Verifier: verifier, Clock: c, Logger: logger,
 		Lifecycle: tenantscmd.LifecycleDeps{Tenants: tenants, Outbox: registry, Idempotency: idempotency.NewStore(db), Audit: audit.Log{Platform: platform}, Clock: c},
 	}
 }
@@ -60,7 +71,8 @@ func NewModules(db *pgtx.DB, topic string, platform ids.UUID, c clock.Clock, log
 func BuildRoutes(m *Modules, platform ids.UUID) []httpkit.Register {
 	caller := httpkit.Caller{Platform: platform}
 	if m == nil {
-		return []httpkit.Register{tenantsapi.Handlers{Caller: caller}.Register, commercialapi.Handlers{Caller: caller}.Register}
+		return []httpkit.Register{tenantsapi.Handlers{Caller: caller}.Register, commercialapi.Handlers{Caller: caller}.Register,
+			licensingapi.Handlers{Caller: caller}.Register}
 	}
 	l := m.Lifecycle
 	tenants := tenantsapi.Handlers{
@@ -82,7 +94,15 @@ func BuildRoutes(m *Modules, platform ids.UUID) []httpkit.Register {
 		CreatePlanVersion: commercialcmd.NewCreatePlanVersion(commercialcmd.CreatePlanVersionDeps{Plans: m.Plans, Idempotency: l.Idempotency, Audit: l.Audit, Clock: m.Clock}),
 		Plans:             commercialq.NewPlans(m.Plans),
 	}
-	return []httpkit.Register{tenants.Register, plans.Register}
+	licenseDeps := licensingcmd.Deps{UnitOfWork: m.DB, Licenses: m.Licenses, Tenants: m.Tenants, Idempotency: l.Idempotency, Audit: l.Audit, Clock: m.Clock}
+	licenses := licensingapi.Handlers{
+		Caller:          caller,
+		RegisterLicense: licensingcmd.NewRegisterLicense(licenseDeps, m.Verifier),
+		CancelLicense:   licensingcmd.NewCancelLicense(licenseDeps),
+		DownloadPackage: licensingcmd.NewDownloadPackage(licenseDeps),
+		Licenses:        licensingq.NewLicenses(m.Licenses, m.Tenants, m.Clock),
+	}
+	return []httpkit.Register{tenants.Register, plans.Register, licenses.Register}
 }
 
 // EnsurePlatformTenant records the tenant of Kumi itself, which every start needs.

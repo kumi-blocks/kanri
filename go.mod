@@ -11,6 +11,7 @@ require (
 	github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47
 	github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47
 	github.com/kumi-blocks/libs/kumi-events/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47
+	github.com/kumi-blocks/libs/kumi-keys/go v0.1.0-snapshot.1
 	github.com/kumi-blocks/libs/kumi-license/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47
 	github.com/kumi-blocks/libs/kumi-openapi/go v0.1.0-snapshot.1
 	github.com/kumi-blocks/libs/kumi-runtime/go v0.1.0-snapshot.1
@@ -54,7 +55,6 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
-	github.com/kumi-blocks/libs/kumi-keys/go v0.1.0-snapshot.1 // indirect
 	github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e // indirect
 	github.com/magiconair/properties v1.18.12 // indirect
 	github.com/mfridman/interpolate v0.2.0 // indirect

@@ -32,6 +32,7 @@ linters:
           files:
             - "**/internal/tenants/**"
             - "**/internal/commercial/**"
+            - "**/internal/licensing/**"
           deny:
             - pkg: github.com/kumi-blocks/kanri/internal/platform/bootstrap
               desc: só o bootstrap monta os módulos (ADR-0004)
@@ -43,6 +44,8 @@ linters:
             - pkg: github.com/kumi-blocks/kanri/internal/tenants
               desc: platform não conhece módulos; só o bootstrap os monta (ADR-0004)
             - pkg: github.com/kumi-blocks/kanri/internal/commercial
+              desc: platform não conhece módulos; só o bootstrap os monta (ADR-0004)
+            - pkg: github.com/kumi-blocks/kanri/internal/licensing
               desc: platform não conhece módulos; só o bootstrap os monta (ADR-0004)
         domain:
           files:

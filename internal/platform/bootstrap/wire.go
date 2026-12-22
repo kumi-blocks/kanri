@@ -12,6 +12,7 @@ import (
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-events/go/relay"
+	"github.com/kumi-blocks/libs/kumi-license/go/license"
 	"github.com/kumi-blocks/libs/kumi-runtime/go/app"
 	"github.com/kumi-blocks/libs/kumi-runtime/go/config"
 	"github.com/kumi-blocks/libs/kumi-store/go/postgres"
@@ -52,7 +53,11 @@ func Run(ctx context.Context, version string) error {
 	}
 	defer pool.Close()
 	a.AddReadinessCheck("postgres", postgres.NewReadinessCheck(pool))
-	modules := NewModules(pgtx.New(pool), cfg.Topic, platform, clock.System(), a.Logger())
+	verifier, err := buildLicenseVerifier()
+	if err != nil {
+		return err
+	}
+	modules := NewModules(pgtx.New(pool), cfg.Topic, platform, verifier, clock.System(), a.Logger())
 	if err = modules.EnsurePlatformTenant(ctx, platform); err != nil {
 		return err
 	}
@@ -69,6 +74,14 @@ func Run(ctx context.Context, version string) error {
 		defer closeWorker()
 	}
 	return a.Run(ctx)
+}
+
+func buildLicenseVerifier() (*license.Verifier, error) {
+	trusted, err := license.LoadTrustedKeys()
+	if err != nil {
+		return nil, err
+	}
+	return license.NewVerifier(trusted)
 }
 
 func addAPI(a *app.App, cfg Config, m *Modules, platform ids.UUID) error {
