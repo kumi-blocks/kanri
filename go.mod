@@ -8,7 +8,7 @@ require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/go-jose/go-jose/v4 v4.1.5
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222201646-d69107047cb7
+	github.com/kumi-blocks/libs/kumi-auth/go v0.1.0-snapshot.1.0.20261222221048-978c2d1568f1
 	github.com/kumi-blocks/libs/kumi-core/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47
 	github.com/kumi-blocks/libs/kumi-events/go v0.1.0-snapshot.1.0.20261222183200-282f7009e2b6
 	github.com/kumi-blocks/libs/kumi-keys/go v0.1.0-snapshot.1
@@ -17,7 +17,7 @@ require (
 	github.com/kumi-blocks/libs/kumi-runtime/go v0.1.0-snapshot.1.0.20261222182933-e12d9acc6937
 	github.com/kumi-blocks/libs/kumi-store/go v0.1.0-snapshot.1.0.20261222183200-282f7009e2b6
 	github.com/kumi-blocks/libs/kumi-tenancy/go v0.1.0-snapshot.1.0.20261222135753-2b80b99d2f47
-	github.com/kumi-blocks/libs/kumi-testkit/go v0.1.0-snapshot.1.0.20261222180501-82bf93009904
+	github.com/kumi-blocks/libs/kumi-testkit/go v0.1.0-snapshot.1.0.20261222221048-281017974fd0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/twmb/franz-go v1.22.4
 	github.com/twmb/franz-go/pkg/kadm v1.20.1

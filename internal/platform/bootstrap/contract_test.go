@@ -174,11 +174,7 @@ func TestEveryRouteRefusesWhoItsScopeDoesNotTake(t *testing.T) {
 	for _, installation := range []auth.Installation{auth.InstallationSaaS, auth.InstallationBYOC} {
 		t.Run(string(installation), func(t *testing.T) {
 			policy := buildPolicy(t, installation)
-			undenied, err := authtest.FindUndeniedRoutes(newBareRouter(t, installation), policy)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, route := range undenied {
+			for _, route := range authtest.FindUndeniedRoutes(newBareRouter(t, installation), policy) {
 				t.Error(route)
 			}
 			if absent := len(policy.ListAbsent()); (absent > 0) != (installation == auth.InstallationBYOC) {
