@@ -91,7 +91,7 @@ O Kanri prova quem é com a própria chave (`private_key_jwt`, ADR 42 seção 3)
 
 - **Primeira subida:** nenhum dos dois espera pelo outro. O provedor de chaves cria o anel, ou o ambiente o entrega (`local`). O Kanri tenta de novo até o Kagi responder, e o Kagi só busca as chaves quando o Kanri pede o primeiro token.
 - **Rotação:** crie uma versão nova no anel. Ela entra no JWKS na hora e assina depois de 5 minutos, sem mudança no Kagi. Tire a antiga uma hora depois, o cache do JWKS no Kagi.
-- **Chave vazada:** tire a versão do anel e revogue o `client_id` do Kanri em `kagi.access.v1`.
+- **Chave vazada:** crie uma nova, tire a antiga do anel e revogue o `client_id` do Kanri em `kagi.access.v1`. O Kagi deixa de aceitar a antiga quando lê o JWKS de novo: no primeiro uso da nova, ou em até uma hora.
 
 ## Rodar
 
