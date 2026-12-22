@@ -1,5 +1,5 @@
 // Package kagi applies the identity state of a tenant through Kagi's /v1 (ADR 09 section 3): PUT /v1/tenants/{id}
-// with the status, the products and the version, idempotent by version, with the kagi:tenants:write scope.
+// with the status, the products and the version, idempotent by version, as the service the scope of the route names.
 package kagi
 
 import (
@@ -21,10 +21,7 @@ import (
 	"github.com/kumi-blocks/kanri/internal/tenants/domain"
 )
 
-const (
-	ScopeTenantsWrite = "kagi:tenants:write"
-	maxErrorBody      = 512
-)
+const maxErrorBody = 512
 
 type Config struct {
 	URL          string        `env:"KAGI_URL"`
@@ -49,14 +46,15 @@ type Client struct {
 
 var _ domain.IdentityProvider = (*Client)(nil)
 
-// NewClient authenticates with client credentials; the token is kept until shortly before it expires.
+// NewClient authenticates with client credentials; the token is kept until shortly before it expires. The request names
+// no scope: Kagi gives the Kanri every scope that has it in callers, and only those (ADR 42).
 func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	credentials := clientcredentials.Config{
 		ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, TokenURL: cfg.TokenURL,
-		Scopes: []string{ScopeTenantsWrite}, AuthStyle: oauth2.AuthStyleInHeader,
+		AuthStyle:      oauth2.AuthStyleInHeader,
 		EndpointParams: url.Values{"audience": {cfg.Audience}},
 	}
 	base := &http.Client{Timeout: cfg.Timeout, Transport: app.NewTracedTransport(http.DefaultTransport)}

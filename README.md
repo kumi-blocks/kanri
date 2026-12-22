@@ -83,7 +83,7 @@ O bloco `x-kumi-scopes` na raiz do contrato (ADR 32) declara cada escopo com des
 
 ## Kagi
 
-O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (client credentials, escopo `kagi:tenants:write`). `products` são os produtos do contrato mais as extensões que o tenant pode ter, ligadas ou não: ligar ou desligar uma não chama o Kagi. 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. Sem `KAGI_URL`, o `worker` avisa e um tenant novo fica em `provisioning`.
+O Kanri chama `PUT /v1/tenants/{tenant_id}` no Kagi com `{status, products, version}` (client credentials, sem pedir escopo: o Kagi dá ao Kanri os que o citam em `callers`). `products` são os produtos do contrato mais as extensões que o tenant pode ter, ligadas ou não: ligar ou desligar uma não chama o Kagi. 2xx aplica; 409 com `applied_version` maior ou igual também. Falha faz recuo de 1 s até 5 min, com o erro em `identity.last_error`. Sem `KAGI_URL`, o `worker` avisa e um tenant novo fica em `provisioning`.
 
 ## Rodar
 

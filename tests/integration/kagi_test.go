@@ -40,7 +40,7 @@ type kagiCall struct {
 }
 
 // fakeKagi is Kagi's PUT /v1/tenants/{tenant_id} as ADR 09 section 3 and ADR 13 section 5 describe it: client
-// credentials with kagi:tenants:write, 401 without the token, and idempotent by version (a version at or below the
+// credentials without a scope, 401 without the token, and idempotent by version (a version at or below the
 // applied one answers 409 with applied_version).
 type fakeKagi struct {
 	server   *httptest.Server
@@ -65,7 +65,7 @@ func startFakeKagi(t *testing.T) *fakeKagi {
 func (k *fakeKagi) issueToken(w http.ResponseWriter, r *http.Request) {
 	id, secret, ok := r.BasicAuth()
 	if err := r.ParseForm(); err != nil || !ok || id != kagiClientID || secret != kagiClientSecret ||
-		r.Form.Get("grant_type") != "client_credentials" || r.Form.Get("scope") != "kagi:tenants:write" || r.Form.Get("audience") != "kagi" {
+		r.Form.Get("grant_type") != "client_credentials" || r.Form.Has("scope") || r.Form.Get("audience") != "kagi" {
 		http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 		return
 	}
