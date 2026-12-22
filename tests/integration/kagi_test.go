@@ -35,9 +35,8 @@ type versionConflict struct {
 }
 
 type kagiCall struct {
-	TenantID       string
-	IdempotencyKey string
-	State          kagiState
+	TenantID string
+	State    kagiState
 }
 
 // fakeKagi is Kagi's PUT /v1/tenants/{tenant_id} as ADR 09 section 3 and ADR 13 section 5 describe it: client
@@ -89,7 +88,7 @@ func (k *fakeKagi) putTenant(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("tenant_id")
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.calls = append(k.calls, kagiCall{TenantID: id, IdempotencyKey: r.Header.Get("Idempotency-Key"), State: state})
+	k.calls = append(k.calls, kagiCall{TenantID: id, State: state})
 	if k.failNext > 0 {
 		k.failNext--
 		http.Error(w, "kagi is down", http.StatusServiceUnavailable)

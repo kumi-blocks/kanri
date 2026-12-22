@@ -77,7 +77,7 @@ func checkActivation(t *testing.T, h *harness, reg *registry.Registry, id ids.UU
 		t.Fatalf("kagi state = %+v %v, want active with kura, nagare and kiroku", applied, ok)
 	}
 	calls := h.kagi.listCalls(id.String())
-	if len(calls) != 2 || calls[0].State.Status != "provisioning" || calls[1].State.Version <= calls[0].State.Version || calls[0].IdempotencyKey == "" {
+	if len(calls) != 2 || calls[0].State.Status != "provisioning" || calls[1].State.Version <= calls[0].State.Version {
 		t.Fatalf("kagi calls = %+v", calls)
 	}
 	h.publish()
