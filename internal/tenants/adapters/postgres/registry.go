@@ -165,8 +165,8 @@ type registryBatch struct {
 	topic string
 }
 
-func (b registryBatch) FetchPending(ctx context.Context, limit, maxAttempts int) ([]outbox.Message, error) {
-	return outbox.FetchRetryable(ctx, b.tx, limit, maxAttempts)
+func (b registryBatch) FetchPending(ctx context.Context, limit, maxAttempts int, heldAggregates []string) ([]outbox.Message, error) {
+	return outbox.FetchRetryable(ctx, b.tx, limit, maxAttempts, heldAggregates...)
 }
 
 func (b registryBatch) DeletePublishedBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
