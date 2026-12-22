@@ -103,7 +103,7 @@ func ValidateKind(kind tenancy.Kind) error {
 func NewTenant(id ids.UUID, name string, kind tenancy.Kind, contract Contract, now time.Time) Tenant {
 	t := Tenant{ID: id, Name: strings.TrimSpace(name), Kind: kind, Status: tenancy.StatusProvisioning, Version: 1, CreatedAt: now, UpdatedAt: now}
 	t.applyContract(contract)
-	t.startExtensions(now)
+	t.startExtensions()
 	t.requestIdentity(now)
 	return t
 }

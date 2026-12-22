@@ -47,16 +47,13 @@ func (t Tenant) limitExtensions(terms map[string]commercial.ExtensionTerms) map[
 	return out
 }
 
-// startExtensions is the default of a new tenant: the trail on, and Nagare off, since there is nothing to deliver
-// before a subscription. An installation of the customer has no switch: installed is on.
-func (t *Tenant) startExtensions(now time.Time) {
+// startExtensions is the default of a new tenant: every extension off, until the customer turns on what it uses. An
+// installation of the customer has no switch: installed is on.
+func (t *Tenant) startExtensions() {
 	for name, extension := range t.Extensions {
-		switch {
-		case t.Kind == tenancy.KindBYOC:
+		if t.Kind == tenancy.KindBYOC {
 			extension.AlwaysOn = true
-		case name == commercial.ExtensionKiroku:
-			extension.Windows = []registry.Window{{From: now}}
-		default:
+		} else {
 			extension.Windows = []registry.Window{}
 		}
 		t.Extensions[name] = extension

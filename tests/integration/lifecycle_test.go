@@ -56,8 +56,8 @@ func checkProvisioning(t *testing.T, h *harness, reg *registry.Registry, id ids.
 	t.Helper()
 	h.publish()
 	rec := h.waitForStatus(reg, id, "provisioning")
-	if len(rec.Products) != 1 || !rec.IsExtensionOn("kiroku", h.clock.Now()) || rec.IsExtensionOn("nagare", h.clock.Now()) {
-		t.Fatalf("record = %+v, want kura, the trail on and nagare off", rec)
+	if len(rec.Products) != 1 || rec.IsExtensionOn("kiroku", h.clock.Now()) || rec.IsExtensionOn("nagare", h.clock.Now()) {
+		t.Fatalf("record = %+v, want kura and every extension off", rec)
 	}
 	kura := rec.Products["kura"]
 	if kura.Rate == nil || kura.Rate.RPS != 50 || kura.ResourceLimits["ledgers"] != 5 {

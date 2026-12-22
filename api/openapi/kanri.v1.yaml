@@ -3398,7 +3398,7 @@ paths:
         - KUMI-0015
       x-kumi-surface: query
     post:
-      description: Creates the tenant in provisioning with its contract; it becomes active once Kagi has its organization. It starts with Kiroku on and Nagare off. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
+      description: Creates the tenant in provisioning with its contract; it becomes active once Kagi has its organization. Every extension of a saas tenant starts off, and the customer turns on what it uses. Needs multi-factor authentication in the last 10 minutes, and refuses apps.
       operationId: createTenant
       parameters:
         - description: Unique key of the request

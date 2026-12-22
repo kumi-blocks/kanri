@@ -205,11 +205,11 @@ func TestACustomerNeverReachesTheLicenseOrTheExtensionsOfAnother(t *testing.T) {
 	h.expect(h.send(ana.token(), "POST", buildLicensesPath(stranger)+"/"+theirs+"/cancel", newKey(), map[string]any{"reason": "x"}), 404, "KANRI-0010")
 
 	saas, neighbour := h.createActive("One", "saas"), h.createActive("Two", "saas")
-	h.expect(h.send(customerAdmin(saas), "PUT", ownExtensions+"kiroku?tenant_id="+neighbour.String(), newKey(), buildSwitch(false)), 200, "")
-	if got := h.readExtension(neighbour, "kiroku"); got["desired"] != true {
+	h.expect(h.send(customerAdmin(saas), "PUT", ownExtensions+"kiroku?tenant_id="+neighbour.String(), newKey(), buildSwitch(true)), 200, "")
+	if got := h.readExtension(neighbour, "kiroku"); got["desired"] != false {
 		t.Fatalf("kiroku of the neighbour = %v", got)
 	}
-	if got := h.readExtension(saas, "kiroku"); got["desired"] != false {
+	if got := h.readExtension(saas, "kiroku"); got["desired"] != true {
 		t.Fatalf("own kiroku = %v", got)
 	}
 	h.checkDeclaredCodes()

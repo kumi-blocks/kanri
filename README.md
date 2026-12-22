@@ -34,7 +34,7 @@ O tipo nunca muda. A linha `platform` nasce no início do processo, sem plano ne
 
 ## Extensões
 
-Nagare e Kiroku são extensões, não produtos (ADR 41). Vêm com qualquer contrato: o plano só põe limites nelas, e uma extensão dentro de `products` é recusada. Um tenant novo nasce com o Kiroku ligado e o Nagare desligado.
+Nagare e Kiroku são extensões, não produtos (ADR 41). Vêm com qualquer contrato: o plano só põe limites nelas, e uma extensão dentro de `products` é recusada. Um tenant `saas` novo nasce com as duas desligadas: o cliente liga o que usa. Enquanto o Kiroku não for ligado, o que as pessoas do cliente fazem não é registrado nem recuperado depois; os fatos do Kanri e os atos de operador entram sempre.
 
 Só o admin do cliente liga e desliga, em `PUT /kanri/v1/tenant/extensions/{name}`, e a mudança vale 2 minutos depois. O operador da Kumi vê o estado e não tem rota para mudá-lo. No `byoc` e no `platform` elas não têm botão (`KANRI-0012`). O estado vai no registro como janelas `from`/`to`; janela fechada há mais de 30 dias sai, e há no máximo 100 por extensão.
 

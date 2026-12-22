@@ -31,7 +31,7 @@ func assertCode(t *testing.T, err error, def errs.Definition) {
 	}
 }
 
-func TestNewTenantStartsProvisioningWithTheTrailOnAndNagareOff(t *testing.T) {
+func TestNewTenantStartsProvisioningWithEveryExtensionOff(t *testing.T) {
 	tenant := newTenant()
 	if tenant.Status != tenancy.StatusProvisioning || tenant.Version != 1 || tenant.Name != "Acme" {
 		t.Fatalf("tenant = %+v", tenant)
@@ -40,7 +40,7 @@ func TestNewTenantStartsProvisioningWithTheTrailOnAndNagareOff(t *testing.T) {
 		t.Fatalf("products = %v", got)
 	}
 	record := tenant.BuildRecord()
-	if !record.IsExtensionOn("kiroku", start) || record.IsExtensionOn("nagare", start) || len(record.Extensions) != 2 {
+	if record.IsExtensionOn("kiroku", start) || record.IsExtensionOn("nagare", start) || len(record.Extensions) != 2 {
 		t.Fatalf("extensions = %+v", record.Extensions)
 	}
 	if got := tenant.BuildIdentityState().Products; !slices.Equal(got, []string{"kiroku", "kura", "nagare"}) {

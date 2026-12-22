@@ -21,7 +21,7 @@ func (h Handlers) registerContract(api huma.API) {
 		OperationID: "createTenant", Method: http.MethodPost, Path: "/v1/tenants", Tags: []string{"Tenants"},
 		Summary: "Create a tenant", DefaultStatus: http.StatusCreated,
 		Description: "Creates the tenant in provisioning with its contract; it becomes active once Kagi has its organization. " +
-			"It starts with Kiroku on and Nagare off. " + freshMFA,
+			"Every extension of a saas tenant starts off, and the customer turns on what it uses. " + freshMFA,
 	}, ScopeWrite, "write"), writeErrors...), h.createTenant)
 
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{

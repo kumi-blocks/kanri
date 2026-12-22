@@ -75,11 +75,13 @@ func (h *harness) checkSwitchFact(id ids.UUID) {
 }
 
 // TestKumiHasNoWayToTurnOffTheTrailOfACustomer runs with a real tenant every write an operator has, with every scope
-// and a recent second factor: Kiroku stays on in what the products read, whatever the plan and the state.
+// and a recent second factor: the Kiroku the customer turned on stays on in what the products read, whatever the plan and the state.
 func TestKumiHasNoWayToTurnOffTheTrailOfACustomer(t *testing.T) {
 	h := newHarness(t)
 	h.createStarterPlan()
 	id := h.createActive("Acme", "saas")
+	h.expect(h.send(customerAdmin(id), "PUT", ownExtensions+"kiroku", newKey(), buildSwitch(true)), 200, "")
+	h.clock.Advance(2 * time.Minute)
 	reg := h.startFeed()
 	path := "/kanri/v1/tenants/" + id.String()
 	check := func(step string) {
@@ -94,7 +96,7 @@ func TestKumiHasNoWayToTurnOffTheTrailOfACustomer(t *testing.T) {
 			return rec.Version == version && rec.IsExtensionOn("kiroku", h.clock.Now().Add(365*24*time.Hour))
 		})
 	}
-	check("created")
+	check("turned on by the customer")
 
 	all := append([]string{"kanri:extensions:write"}, allScopes...)
 	h.expect(h.send(signOperatorToken(all), "PUT", ownExtensions+"kiroku", newKey(), buildSwitch(false)), 403, "KANRI-0008")

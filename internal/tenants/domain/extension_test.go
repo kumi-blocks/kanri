@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"maps"
+	"reflect"
 	"testing"
 	"time"
 
@@ -17,6 +19,14 @@ func newActiveTenant(t *testing.T) Tenant {
 	if err := tenant.Activate(start); err != nil {
 		t.Fatal(err)
 	}
+	return tenant
+}
+
+// newRecordingTenant is an active tenant whose customer turned the trail on, in effect at start.
+func newRecordingTenant(t *testing.T) Tenant {
+	t.Helper()
+	tenant := newActiveTenant(t)
+	mustSwitch(t, &tenant, "kiroku", true, start.Add(-SwitchDelay))
 	return tenant
 }
 
@@ -39,7 +49,7 @@ func assertOn(t *testing.T, tenant Tenant, name string, at time.Time, want bool)
 }
 
 func TestASwitchTakesEffectTwoMinutesLater(t *testing.T) {
-	tenant := newActiveTenant(t)
+	tenant := newRecordingTenant(t)
 	version, desired := tenant.Version, tenant.Identity.DesiredVersion
 	now := start.Add(time.Hour)
 	mustSwitch(t, &tenant, "kiroku", false, now)
@@ -63,8 +73,23 @@ func TestASwitchTakesEffectTwoMinutesLater(t *testing.T) {
 	assertOn(t, tenant, "nagare", now.Add(2*time.Minute), true)
 }
 
+func TestTheFirstTurningOnOpensTheFirstWindow(t *testing.T) {
+	for _, name := range commercial.Extensions {
+		tenant := newActiveTenant(t)
+		if state := tenant.DescribeExtension(name, start); state.Enabled || state.Desired || state.AlwaysOn || state.EffectiveAt != nil {
+			t.Fatalf("%s of a new tenant = %+v", name, state)
+		}
+		mustSwitch(t, &tenant, name, true, start)
+		if windows := tenant.Extensions[name].Windows; len(windows) != 1 || !windows[0].From.Equal(start.Add(SwitchDelay)) || windows[0].To != nil {
+			t.Fatalf("%s windows = %+v", name, windows)
+		}
+		assertOn(t, tenant, name, start.Add(SwitchDelay-time.Nanosecond), false)
+		assertOn(t, tenant, name, start.Add(SwitchDelay), true)
+	}
+}
+
 func TestTheSameDesiredStateChangesNothing(t *testing.T) {
-	tenant := newActiveTenant(t)
+	tenant := newRecordingTenant(t)
 	check := func(name string, enabled bool, now time.Time) {
 		t.Helper()
 		before := tenant.Version
@@ -80,7 +105,7 @@ func TestTheSameDesiredStateChangesNothing(t *testing.T) {
 }
 
 func TestTurningOnAgainWithinTheTwoMinutesOpensAnotherWindow(t *testing.T) {
-	tenant := newActiveTenant(t)
+	tenant := newRecordingTenant(t)
 	off := start.Add(time.Hour)
 	mustSwitch(t, &tenant, "kiroku", false, off)
 	mustSwitch(t, &tenant, "kiroku", true, off.Add(time.Minute))
@@ -102,7 +127,7 @@ func TestTurningOnAgainWithinTheTwoMinutesOpensAnotherWindow(t *testing.T) {
 }
 
 func TestOldWindowsLeaveTheRecordButNeverTheLastOne(t *testing.T) {
-	tenant := newActiveTenant(t)
+	tenant := newRecordingTenant(t)
 	mustSwitch(t, &tenant, "kiroku", false, start)
 	mustSwitch(t, &tenant, "kiroku", true, start.Add(time.Hour))
 	mustSwitch(t, &tenant, "kiroku", false, start.Add(2*time.Hour))
@@ -116,7 +141,7 @@ func TestOldWindowsLeaveTheRecordButNeverTheLastOne(t *testing.T) {
 }
 
 func TestTheRecordOfATenantDoesNotGrowWithoutEnd(t *testing.T) {
-	tenant := newActiveTenant(t)
+	tenant := newRecordingTenant(t)
 	now := start
 	for range MaxWindows - 1 {
 		mustSwitch(t, &tenant, "kiroku", false, now)
@@ -160,7 +185,7 @@ func errorsOf(list ...error) error {
 }
 
 // TestNothingAnOperatorDoesMovesTheSwitchOfTheTrail runs every change an operator can make on a tenant with the trail
-// on, and on one whose customer turned it off: the windows stay the same, whatever the plan says about Kiroku.
+// never on, on, and turned off by the customer: the windows stay the same, whatever the plan says about Kiroku.
 func TestNothingAnOperatorDoesMovesTheSwitchOfTheTrail(t *testing.T) {
 	plans := map[string]commercial.PlanVersion{
 		"no extensions": {PlanID: "bare", Version: 1, Products: map[string]commercial.ProductTerms{"kura": {}}},
@@ -171,18 +196,20 @@ func TestNothingAnOperatorDoesMovesTheSwitchOfTheTrail(t *testing.T) {
 			Extensions: map[string]commercial.ExtensionTerms{"kiroku": {ResourceLimits: map[string]int64{"exports": 0}}}},
 	}
 	off := start.Add(time.Hour)
+	never, on, turnedOff := newActiveTenant(t), newRecordingTenant(t), newRecordingTenant(t)
+	mustSwitch(t, &turnedOff, "kiroku", false, start)
 	for name, plan := range plans {
-		for _, customerTurnedOff := range []bool{false, true} {
-			tenant := newActiveTenant(t)
-			if customerTurnedOff {
-				mustSwitch(t, &tenant, "kiroku", false, start)
-			}
+		for _, tenant := range []Tenant{never, on, turnedOff} {
+			tenant.Extensions = maps.Clone(tenant.Extensions)
+			windows := tenant.Extensions["kiroku"].Windows
 			check := func(step string, err error) {
 				t.Helper()
 				if err != nil {
 					t.Fatalf("%s: %s: %v", name, step, err)
 				}
-				assertOn(t, tenant, "kiroku", off, !customerTurnedOff)
+				if got := tenant.Extensions["kiroku"].Windows; !reflect.DeepEqual(got, windows) {
+					t.Fatalf("%s: %s: windows = %+v, want %+v", name, step, got, windows)
+				}
 			}
 			_, err := tenant.ChangeContract(Contract{Plan: plan}, off)
 			check("contract", err)
@@ -193,6 +220,6 @@ func TestNothingAnOperatorDoesMovesTheSwitchOfTheTrail(t *testing.T) {
 			check("close", tenant.Close("end", off))
 		}
 		created := NewTenant(ids.NewV7(), "Acme", tenancy.KindSaaS, Contract{Plan: plan}, start)
-		assertOn(t, created, "kiroku", start, true)
+		assertOn(t, created, "kiroku", start, false)
 	}
 }
