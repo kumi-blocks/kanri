@@ -101,12 +101,12 @@ make run              # build, migrate up e o processo, com KUMI_ENV=local
 |---|---|---|
 | `DATABASE_URL` | obrigatória | Postgres do Kanri |
 | `KANRI_PLATFORM_TENANT_ID` | obrigatória | `tid` dos operadores da Kumi |
-| `KAFKA_BROKERS` | obrigatória no `worker` | brokers do tópico |
+| `KAFKA_BROKERS` | obrigatória | brokers do tópico do registro e do tópico de revogação do Kagi |
 | `KANRI_TOPIC` | `kanri.tenant.v1` | tópico do registro |
 | `KANRI_TOPIC_REPLICATION` | `3` | replicação na criação do tópico |
 | `KANRI_RELAY_INTERVAL`, `KANRI_CHECKPOINT_EVERY`, `KANRI_TOPIC_AUDIT_EVERY`, `KANRI_IDENTITY_INTERVAL` | `1s`, `30s`, `10m`, `1s` | ciclos do `worker` |
 | `KAGI_URL`, `KAGI_TOKEN_URL`, `KAGI_CLIENT_ID`, `KAGI_CLIENT_SECRET`, `KAGI_AUDIENCE`, `KAGI_TIMEOUT` | vazio, `kagi`, `5s` | cliente do Kagi; o segredo só por variável de ambiente |
-| `AUTH_*` | | verificação do token (`kumi-auth`) |
+| `AUTH_*` | | verificação do token (`kumi-auth/guard`). O `/readyz` só responde 200 depois de ler `kagi.access.v1`, que precisa existir |
 | `API_DOCS_MODE` | `public` | `public`, `protected` ou `off` |
 | `AUDIT_ACCESS_READS`, `AUDIT_SETTINGS_TOPIC`, `AUDIT_DEFAULT_READS` | `off`, `kiroku.settings.v1`, `sensitive` | registro de acesso para o Kiroku (`kumi-auth/accessaudit`); com `kiroku` lê a política de `KAFKA_BROKERS` |
 

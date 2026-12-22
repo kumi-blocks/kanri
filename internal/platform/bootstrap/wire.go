@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/kumi-blocks/libs/kumi-auth/go/accessaudit"
-	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
+	"github.com/kumi-blocks/libs/kumi-auth/go/guard"
 	"github.com/kumi-blocks/libs/kumi-core/go/clock"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-events/go/relay"
@@ -88,16 +88,18 @@ func addAPI(a *app.App, cfg Config, m *Modules, platform ids.UUID) error {
 	if err := cfg.checkAPI(); err != nil {
 		return err
 	}
-	verifier, err := auth.NewVerifierFromConfig(cfg.Auth)
+	access, err := guard.New(guard.Config{Auth: cfg.Auth, Revocation: cfg.Revocation, Brokers: cfg.KafkaBrokers}, a.Logger())
 	if err != nil {
 		return err
 	}
+	a.AddAPI(access)
+	a.AddReadinessCheck(access.Name(), access.Ready)
 	recorder, err := addAccessAudit(a, cfg)
 	if err != nil {
 		return err
 	}
 	router, err := httpkit.NewRouter(httpkit.RouterConfig{
-		Verifier: verifier, Resolver: tenantspg.NewResolver(m.Tenants, platform), Logger: a.Logger(),
+		Verifier: access.Verifier(), Resolver: tenantspg.NewResolver(m.Tenants, platform), Logger: a.Logger(),
 		DocsMode: cfg.DocsMode, Catalog: ListCatalog(), Modules: BuildRoutes(m, platform), AccessRecorder: recorder,
 	})
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kumi-blocks/libs/kumi-auth/go/accessaudit"
 	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
+	"github.com/kumi-blocks/libs/kumi-auth/go/revocation"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-store/go/postgres"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
@@ -18,6 +19,7 @@ import (
 type Config struct {
 	Database         postgres.Config
 	Auth             auth.Config
+	Revocation       revocation.Config
 	Kagi             kagi.Config
 	AccessAudit      accessaudit.Config
 	PlatformTenantID string        `env:"KANRI_PLATFORM_TENANT_ID,notEmpty"`
