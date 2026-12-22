@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/kumi-blocks/libs/kumi-events/go/cloudevent"
 	"github.com/kumi-blocks/libs/kumi-testkit/go/kafkatest"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 const auditTopic = "kanri.audit.v1"
@@ -114,6 +116,35 @@ func checkOperator(t *testing.T, f recordedFact, label string, want auditfact.Op
 	}
 	if f.headers[cloudevent.HeaderActorID] != want.ID || f.headers[cloudevent.HeaderActorType] != cloudevent.ActorUser {
 		t.Fatalf("actor headers = %v, want %s user", f.headers, want.ID)
+	}
+}
+
+// TestTheTenantEventNamesItsActorAndItsTrace: what a request changed carries who asked and the trace of the request, and
+// what the worker changed carries the job.
+func TestTheTenantEventNamesItsActorAndItsTrace(t *testing.T) {
+	h := newHarness(t)
+	h.createStarterPlan()
+	id := h.createTenant("Traced")
+	h.reconcile()
+	const traceID = "0af7651916cd43dd8448eb211c80319c"
+	untraced := h.ctx
+	h.ctx = propagation.TraceContext{}.Extract(h.ctx, propagation.MapCarrier{"traceparent": "00-" + traceID + "-b7ad6b7169203331-01"})
+	h.expect(h.send(ana.token(), "POST", "/kanri/v1/tenants/"+id.String()+"/suspend", newKey(), map[string]any{"reason": "payment"}), 200, "")
+	h.ctx = untraced
+
+	for event, want := range map[string]struct{ actorID, actorType, traceID string }{
+		"kanri.tenant.suspended.v1": {ana.subject, cloudevent.ActorUser, traceID},
+		"kanri.tenant.activated.v1": {"kanri", cloudevent.ActorSystem, ""},
+	} {
+		var headers map[string]string
+		if err := h.pool.QueryRow(h.ctx, `SELECT headers FROM outbox WHERE tenant_id = $1 AND topic = $2 AND event_type = $3`, id, h.name, event).
+			Scan(&headers); err != nil {
+			t.Fatalf("%s: %v", event, err)
+		}
+		if headers[cloudevent.HeaderActorID] != want.actorID || headers[cloudevent.HeaderActorType] != want.actorType ||
+			!strings.Contains(headers["traceparent"], want.traceID) {
+			t.Errorf("%s: headers = %v, want %+v", event, headers, want)
+		}
 	}
 }
 

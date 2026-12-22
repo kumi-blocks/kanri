@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+	"github.com/kumi-blocks/libs/kumi-events/go/cloudevent"
 	"github.com/kumi-blocks/libs/kumi-events/go/relay"
 	"github.com/kumi-blocks/libs/kumi-store/go/outbox"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/tenancy"
@@ -41,9 +42,8 @@ func NewRegistry(db *pgtx.DB, topic string) *Registry {
 	return &Registry{db: db, topic: topic, maxAttempts: relay.DefaultMaxAttempts}
 }
 
-// AppendTenantEvent writes the event in the outbox. The actor goes to the audit fact of the change; the actorid,
-// actortype and dataschema attributes wait for the kumi-events version of ADR 08 (KUM-118).
-func (r *Registry) AppendTenantEvent(ctx context.Context, t domain.Tenant, eventType string, _ domain.Actor) error {
+// AppendTenantEvent writes the event in the outbox, with the trace and the actor of the change in its headers.
+func (r *Registry) AppendTenantEvent(ctx context.Context, t domain.Tenant, eventType string, actor domain.Actor) error {
 	tx, err := pgtx.ReadTx(ctx)
 	if err != nil {
 		return err
@@ -52,9 +52,13 @@ func (r *Registry) AppendTenantEvent(ctx context.Context, t domain.Tenant, event
 	if err != nil {
 		return fmt.Errorf("postgres: encode tenant record: %w", err)
 	}
+	headers, err := cloudevent.BuildHeaders(ctx, cloudevent.Actor(actor))
+	if err != nil {
+		return fmt.Errorf("postgres: build headers of the tenant event: %w", err)
+	}
 	msg := outbox.Message{
 		ID: ids.NewV7(), TenantID: t.ID, AggregateType: aggregateTenant, AggregateID: t.ID.String(), AggregateVersion: t.Version,
-		EventType: eventType, Topic: r.topic, Payload: payload,
+		EventType: eventType, Topic: r.topic, Headers: headers, Payload: payload,
 	}
 	if err := outbox.Write(tenancy.WithTenant(ctx, tenancy.Tenant{ID: t.ID}), tx, msg); err != nil {
 		return fmt.Errorf("postgres: write tenant event: %w", err)

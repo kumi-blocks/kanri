@@ -44,7 +44,7 @@ func (d LifecycleDeps) saveChange(ctx context.Context, t domain.Tenant, actor au
 
 func (d LifecycleDeps) recordChange(ctx context.Context, t domain.Tenant, actor audit.Actor, c change) error {
 	if c.event != "" {
-		if err := d.Outbox.AppendTenantEvent(ctx, t, c.event, domain.Actor{ID: actor.ReadID(), Type: actor.ReadType()}); err != nil {
+		if err := d.Outbox.AppendTenantEvent(ctx, t, c.event, domain.Actor(actor.BuildEventActor())); err != nil {
 			return err
 		}
 	}
