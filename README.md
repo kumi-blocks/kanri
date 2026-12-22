@@ -1,6 +1,6 @@
-# platform-kanri
+# Kanri
 
-Binário do Kanri, o plano de controle da Kumi: tenants e o ciclo de vida deles, o catálogo de planos, as licenças das instalações e o registro de tenants que os produtos leem. As decisões estão nos ADRs 09, 13, 39, 40 e 41 do repositório `architecture`.
+Binário do Kanri (管理, gestão), o plano de controle da Kumi: tenants e o ciclo de vida deles, o catálogo de planos, as licenças das instalações e o registro de tenants que os produtos leem. As decisões estão nos ADRs 09, 13, 39, 40 e 41 do repositório `architecture`.
 
 ## Objetivo
 
