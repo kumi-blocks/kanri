@@ -2,6 +2,7 @@ package domain
 
 import (
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,8 @@ const (
 	QuotaSoft   = "soft"
 	QuotaHard   = "hard"
 	PeriodMonth = "month"
+
+	maxRate = 1_000_000
 )
 
 const (
@@ -119,8 +122,8 @@ func ValidateExtensions(extensions map[string]ExtensionTerms) error {
 }
 
 func validateTerms(subject string, rate *tenancy.Rate, limits map[string]int64) error {
-	if rate != nil && (rate.RPS <= 0 || rate.Burst < 1) {
-		return errs.Newf(errs.InvalidField, "%s: rate needs rps > 0 and burst >= 1", subject)
+	if rate != nil && !isEnforceable(*rate) {
+		return errs.Newf(errs.InvalidField, "%s: rate needs a whole rps and a burst, both from 1 to %d", subject, maxRate)
 	}
 	for name, limit := range limits {
 		if !limitPattern.MatchString(name) || limit < 0 {
@@ -128,6 +131,11 @@ func validateTerms(subject string, rate *tenancy.Rate, limits map[string]int64) 
 		}
 	}
 	return nil
+}
+
+// isEnforceable reports whether kumi-ratelimit can hold the rate as it is written: it counts whole requests.
+func isEnforceable(rate tenancy.Rate) bool {
+	return rate.RPS >= 1 && rate.RPS <= maxRate && rate.RPS == math.Trunc(rate.RPS) && rate.Burst >= 1 && rate.Burst <= maxRate
 }
 
 func validateMeter(product string, m Meter) error {
