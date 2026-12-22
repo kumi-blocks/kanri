@@ -1,0 +1,41 @@
+package audit
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/kumi-blocks/libs/kumi-core/go/ids"
+)
+
+func TestTheTrailsOfAnAct(t *testing.T) {
+	platform, customer := ids.NewV7(), ids.NewV7()
+	log := Log{Platform: platform}
+	operator := Actor{Subject: "op-ana", ClientID: "console", TenantID: platform, Name: "Ana", MFA: true}
+	person := Actor{Subject: "user-1", ClientID: "console", TenantID: customer, Name: "Customer"}
+	both := []ids.UUID{customer, platform}
+	for name, tc := range map[string]struct {
+		entry       Entry
+		trails      []ids.UUID
+		hasOperator bool
+		label       string
+	}{
+		"operator on a customer":              {Entry{Actor: operator, TenantID: customer}, both, true, "Ana"},
+		"operator on a plan":                  {Entry{Actor: operator}, []ids.UUID{platform}, false, "Ana"},
+		"operator on the platform":            {Entry{Actor: operator, TenantID: platform}, []ids.UUID{platform}, false, "Ana"},
+		"customer on its own":                 {Entry{Actor: person, TenantID: customer}, []ids.UUID{customer}, false, ""},
+		"customer that downloads its license": {Entry{Actor: person, TenantID: customer, OfPlatform: true}, both, false, ""},
+		"worker on a customer":                {Entry{Actor: System, TenantID: customer}, []ids.UUID{customer}, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := log.listTrails(tc.entry); !slices.Equal(got, tc.trails) {
+				t.Errorf("trails = %v, want %v", got, tc.trails)
+			}
+			if got := log.buildOperator(tc.entry); (got != nil) != tc.hasOperator {
+				t.Errorf("operator block = %+v", got)
+			}
+			if got := log.readLabel(tc.entry, platform); got != tc.label {
+				t.Errorf("label in the platform trail = %q, want %q", got, tc.label)
+			}
+		})
+	}
+}

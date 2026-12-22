@@ -74,7 +74,7 @@ func (a Actor) BuildEventActor() cloudevent.Actor {
 	}
 }
 
-// Entry is one change. TenantID is the trail it goes to: the target tenant, or the platform tenant when it has none.
+// Entry is one change. TenantID is the tenant it was made on, nil when there is none.
 type Entry struct {
 	Actor      Actor
 	TenantID   ids.UUID
@@ -86,6 +86,8 @@ type Entry struct {
 	Version    int64
 	Details    map[string]any
 	At         time.Time
+	// OfPlatform also puts in the platform trail an act that no operator made, as a customer that downloads its license.
+	OfPlatform bool
 }
 
 // Log writes the facts; Platform is the tenant of the Kumi operators and the trail of what has no target tenant.
@@ -93,14 +95,37 @@ type Log struct {
 	Platform ids.UUID
 }
 
+// Record writes one fact per trail in the transaction of the change. What an operator does to a tenant goes to that
+// tenant's trail and to the platform's, so what Kumi keeps about itself does not hang on a customer's switch
+// (ADR 41 section 7).
 func (l Log) Record(ctx context.Context, e Entry) error {
+	for _, trail := range l.listTrails(e) {
+		if err := l.write(ctx, e, trail); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l Log) listTrails(e Entry) []ids.UUID {
+	switch {
+	case e.TenantID.IsNil() || e.TenantID == l.Platform:
+		return []ids.UUID{l.Platform}
+	case l.isOperator(e.Actor) || e.OfPlatform:
+		return []ids.UUID{e.TenantID, l.Platform}
+	default:
+		return []ids.UUID{e.TenantID}
+	}
+}
+
+func (l Log) isOperator(a Actor) bool {
+	return a.ReadType() != ActorTypeSystem && a.TenantID == l.Platform
+}
+
+func (l Log) write(ctx context.Context, e Entry, trail ids.UUID) error {
 	tx, err := pgtx.ReadTx(ctx)
 	if err != nil {
 		return err
-	}
-	trail := e.TenantID
-	if trail.IsNil() {
-		trail = l.Platform
 	}
 	headers, err := cloudevent.BuildHeaders(ctx, e.Actor.BuildEventActor())
 	if err != nil {
@@ -108,8 +133,8 @@ func (l Log) Record(ctx context.Context, e Entry) error {
 	}
 	fact := auditfact.Fact{
 		ID: ids.NewV7(), Action: e.Action, TargetType: e.TargetType, TargetID: e.TargetID, Result: auditfact.ResultSuccess,
-		ActorLabel: e.Actor.ReadLabel(), Reason: e.Reason, Version: e.Version, Details: e.Details,
-		Operator: l.buildOperator(e, trail), OccurredAt: e.At,
+		ActorLabel: l.readLabel(e, trail), Reason: e.Reason, Version: e.Version, Details: e.Details,
+		Operator: l.buildOperator(e), OccurredAt: e.At,
 	}
 	msg, err := auditfact.BuildMessage(Product, trail, fact, headers)
 	if err != nil {
@@ -121,10 +146,18 @@ func (l Log) Record(ctx context.Context, e Entry) error {
 	return nil
 }
 
+// readLabel keeps the name of a person of a customer out of the trail of Kumi: the id is enough there.
+func (l Log) readLabel(e Entry, trail ids.UUID) string {
+	if trail == l.Platform && !l.isOperator(e.Actor) {
+		return ""
+	}
+	return e.Actor.ReadLabel()
+}
+
 // buildOperator fills the operator block when a Kumi operator, with a token of the platform tenant, acts on a
-// customer tenant: id, role, reason and MFA go in that tenant's trail; the name goes in the actor label.
-func (l Log) buildOperator(e Entry, trail ids.UUID) *auditfact.Operator {
-	if e.Actor.ReadType() == ActorTypeSystem || e.Actor.TenantID != l.Platform || trail == l.Platform {
+// customer tenant: id, role, reason and MFA, equal in both trails; the name goes in the actor label.
+func (l Log) buildOperator(e Entry) *auditfact.Operator {
+	if !l.isOperator(e.Actor) || e.TenantID.IsNil() || e.TenantID == l.Platform {
 		return nil
 	}
 	return &auditfact.Operator{ID: e.Actor.ReadID(), Role: auditfact.RoleKumiOperator, Reason: e.Reason, MFA: e.Actor.MFA,
