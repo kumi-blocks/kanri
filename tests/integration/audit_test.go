@@ -19,7 +19,11 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-const auditTopic = "kanri.audit.v1"
+const (
+	auditTopic = "kanri.audit.v1"
+	// requestIP is the address httptest gives to every request.
+	requestIP = "192.0.2.1"
+)
 
 type recordedFact struct {
 	id       ids.UUID
@@ -165,6 +169,8 @@ func TestOperatorActionGoesToBothTrails(t *testing.T) {
 		t.Fatalf("fact in trail %s with type %s, want %s kanri.audit.recorded.v1", f.tenantID, f.typ, id)
 	case f.fact.TargetType != "tenant", f.fact.TargetID != id.String(), f.fact.Result != auditfact.ResultSuccess:
 		t.Fatalf("target or result = %+v", f.fact)
+	case f.fact.ClientIP != requestIP:
+		t.Fatalf("address of the caller = %q, want %q", f.fact.ClientIP, requestIP)
 	case f.fact.Reason != "payment", f.fact.Version == 0, f.fact.Details["note"] != "invoice 42", f.fact.OccurredAt.IsZero():
 		t.Fatalf("fact = %+v", f.fact)
 	}

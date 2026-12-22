@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kumi-blocks/libs/kumi-auth/go/auth"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-events/go/auditfact"
 	"github.com/kumi-blocks/libs/kumi-events/go/cloudevent"
@@ -134,7 +135,7 @@ func (l Log) write(ctx context.Context, e Entry, trail ids.UUID) error {
 	fact := auditfact.Fact{
 		ID: ids.NewV7(), Action: e.Action, TargetType: e.TargetType, TargetID: e.TargetID, Result: auditfact.ResultSuccess,
 		ActorLabel: l.readLabel(e, trail), Reason: e.Reason, Version: e.Version, Details: e.Details,
-		Operator: l.buildOperator(e), OccurredAt: e.At,
+		Operator: l.buildOperator(e), ClientIP: l.readClientIP(ctx, e, trail), OccurredAt: e.At,
 	}
 	msg, err := auditfact.BuildMessage(Product, trail, fact, headers)
 	if err != nil {
@@ -146,12 +147,24 @@ func (l Log) write(ctx context.Context, e Entry, trail ids.UUID) error {
 	return nil
 }
 
-// readLabel keeps the name of a person of a customer out of the trail of Kumi: the id is enough there.
+// isForeign tells an act of a customer in the trail of Kumi, where the id is enough: neither the name nor the address of
+// the person goes there.
+func (l Log) isForeign(e Entry, trail ids.UUID) bool {
+	return trail == l.Platform && !l.isOperator(e.Actor)
+}
+
 func (l Log) readLabel(e Entry, trail ids.UUID) string {
-	if trail == l.Platform && !l.isOperator(e.Actor) {
+	if l.isForeign(e, trail) {
 		return ""
 	}
 	return e.Actor.ReadLabel()
+}
+
+func (l Log) readClientIP(ctx context.Context, e Entry, trail ids.UUID) string {
+	if l.isForeign(e, trail) {
+		return ""
+	}
+	return auth.ReadClientIP(ctx)
 }
 
 // buildOperator fills the operator block when a Kumi operator, with a token of the platform tenant, acts on a
