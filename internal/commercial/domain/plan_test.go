@@ -34,6 +34,11 @@ func TestValidateProductsRefusesBadTerms(t *testing.T) {
 	if err := ValidateProducts(ok); err != nil {
 		t.Fatal(err)
 	}
+	for _, product := range SoldProducts {
+		if err := ValidateProducts(map[string]ProductTerms{product: {}}); err != nil {
+			t.Errorf("%s alone: %v", product, err)
+		}
+	}
 }
 
 func TestResolveEntitlementsAppliesOverridesFieldByField(t *testing.T) {

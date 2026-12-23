@@ -27,7 +27,7 @@ const (
 
 var (
 	// SoldProducts is everything Kumi sells: what a plan may list, and what the license of our own SaaS covers.
-	SoldProducts = []string{"kura"}
+	SoldProducts = []string{"kura", "mamori"}
 	// Extensions come with any product. A plan only limits them, and the customer turns them on and off (ADR 41).
 	Extensions = []string{ExtensionKiroku, ExtensionNagare}
 
