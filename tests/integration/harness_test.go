@@ -35,6 +35,7 @@ import (
 	"github.com/kumi-blocks/libs/kumi-openapi/go/apierr"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
 	"github.com/kumi-blocks/libs/kumi-testkit/go/authtest"
+	"github.com/kumi-blocks/libs/kumi-testkit/go/pgtest"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/kumi-blocks/kanri/internal/platform/bootstrap"
@@ -86,14 +87,14 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	migrator, err := migrate.New(db.AdminURL, migrations.FS)
+	migrator, err := migrate.New(db.AdminURL, pgtest.AppRole, migrations.FS)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = migrator.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(ctx, db.AdminURL)
+	pool, err := pgxpool.New(ctx, db.AppURL)
 	if err != nil {
 		t.Fatal(err)
 	}

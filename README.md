@@ -101,7 +101,7 @@ O perfil `local` (`config/local.env`) usa o Postgres e o Redpanda do ambiente de
 make run              # build, migrate up e o processo, com KUMI_ENV=local
 ```
 
-`make migrate` e `make migrate-status` rodam só as migrações. `make openapi` regrava `api/openapi/kanri.v1.yaml` e a matriz `api/openapi/kanri.v1.access.csv`.
+`make migrate` e `make migrate-status` rodam só as migrações. Com `DATABASE_APP_ROLE`, a migração dá a esse papel só as linhas das tabelas e recusa um papel com mais poder; o processo roda com ele (`DATABASE_URL`), e o dono só migra (`DATABASE_MIGRATION_URL`). `make openapi` regrava `api/openapi/kanri.v1.yaml` e a matriz `api/openapi/kanri.v1.access.csv`.
 
 ## Configuração
 

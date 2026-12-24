@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
+	"github.com/kumi-blocks/libs/kumi-testkit/go/pgtest"
 
 	"github.com/kumi-blocks/kanri/internal/platform/migrate"
 	"github.com/kumi-blocks/kanri/internal/platform/pgtx"
@@ -42,7 +43,7 @@ const (
 
 func migrateUp(t *testing.T, databaseURL string, source fs.FS) {
 	t.Helper()
-	migrator, err := migrate.New(databaseURL, source)
+	migrator, err := migrate.New(databaseURL, pgtest.AppRole, source)
 	if err != nil {
 		t.Fatal(err)
 	}

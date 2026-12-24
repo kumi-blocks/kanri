@@ -24,6 +24,7 @@ var version = "dev"
 type migrateConfig struct {
 	DatabaseURL          string `env:"DATABASE_URL,notEmpty"`
 	MigrationDatabaseURL string `env:"DATABASE_MIGRATION_URL"`
+	AppRole              string `env:"DATABASE_APP_ROLE"`
 }
 
 func (c migrateConfig) resolveURL() string {
@@ -69,7 +70,7 @@ func runMigrate(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("parse migrate config: %w", err)
 	}
-	migrator, err := migrate.New(cfg.resolveURL(), migrations.FS)
+	migrator, err := migrate.New(cfg.resolveURL(), cfg.AppRole, migrations.FS)
 	if err != nil {
 		return err
 	}

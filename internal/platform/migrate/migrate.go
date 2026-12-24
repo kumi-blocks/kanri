@@ -25,10 +25,13 @@ type MigrationStatus struct {
 
 type Migrator struct {
 	db       *sql.DB
+	appRole  string
 	provider *goose.Provider
 }
 
-func New(databaseURL string, source fs.FS) (*Migrator, error) {
+// New prepares the migrations of the source. appRole is the role the service runs with, granted the rows of the tables;
+// empty when the service runs as their owner, as KUMI_ENV=local does.
+func New(databaseURL, appRole string, source fs.FS) (*Migrator, error) {
 	config, err := postgres.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
@@ -46,12 +49,26 @@ func New(databaseURL string, source fs.FS) (*Migrator, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("create migration provider: %w", err), db.Close())
 	}
-	return &Migrator{db: db, provider: provider}, nil
+	return &Migrator{db: db, appRole: appRole, provider: provider}, nil
 }
 
 func (m *Migrator) Up(ctx context.Context) error {
-	_, err := m.provider.Up(ctx)
-	return errors.Join(err, m.db.Close())
+	return errors.Join(m.up(ctx), m.db.Close())
+}
+
+func (m *Migrator) up(ctx context.Context) error {
+	if m.appRole != "" {
+		if err := checkAppRole(ctx, m.db, m.appRole); err != nil {
+			return err
+		}
+	}
+	if _, err := m.provider.Up(ctx); err != nil {
+		return err
+	}
+	if m.appRole == "" {
+		return nil
+	}
+	return grantAccess(ctx, m.db, m.appRole)
 }
 
 func (m *Migrator) Status(ctx context.Context) ([]MigrationStatus, error) {
