@@ -132,6 +132,8 @@ Métricas do `worker`: `kanri_identity_pending`, `kanri_identity_oldest_pending_
 
 O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge no `develop`. A integração roda pelo `integration.yml`, disparado à mão (`workflow_dispatch`).
 
+Antes de todo push na `develop`, rode `make pre-push` com o Docker de pé, já com o `git pull --rebase` feito. Ele roda o mesmo que o CI e mais as suítes que precisam de Docker (`make test-integration`, com o Kagi de `../kagi`). Essas o CI não roda, para poupar os minutos do Actions: o `integration.yml` só sobe à mão (`workflow_dispatch`).
+
 `TestTheKanriAppliesATenantInARealKagiWithItsOwnKey` compila e sobe o Kagi de verdade quando `KANRI_E2E_KAGI_DIR` aponta para o repositório dele, como o `integration.yml` faz; sem ela, é pulado.
 
 `make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, o tenant encerrado que passa dos 90 dias, a perda do tópico, a quarentena, a idempotência, as falhas do Kagi, a migração de um banco com tenants, as extensões, as licenças e o isolamento entre tenants.

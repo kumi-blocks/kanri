@@ -63,3 +63,9 @@ openapi:
 
 api-lint:
 	go test ./internal/platform/bootstrap -count=1
+
+# pre-push is the gate of develop: what the CI runs, plus the suites that need Docker, which the CI does not run.
+# One case builds the real Kagi from KANRI_E2E_KAGI_DIR.
+.PHONY: pre-push
+pre-push: export KANRI_E2E_KAGI_DIR ?= $(abspath ../kagi)
+pre-push: build lint test test-integration
