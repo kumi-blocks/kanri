@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	// RetentionAfterClose is how long the data of a closed tenant is kept, exportable, before it is erased (ADR 09, U4).
+	// RetentionAfterClose is how long the data of a closed tenant is kept before it may be erased. The end of it
+	// erases nothing and removes nothing from the registry: that takes the confirmation of every service (ADR 44).
 	RetentionAfterClose = 90 * 24 * time.Hour
 
 	// PlatformName is the customer of the license of our own SaaS.

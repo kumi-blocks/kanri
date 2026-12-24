@@ -59,7 +59,7 @@ type TenantBody struct {
 	Extensions     map[string]ExtensionBody       `json:"extensions" doc:"State of each extension; only the customer turns them on and off"`
 	Identity       IdentityBody                   `json:"identity" doc:"State of the tenant in Kagi"`
 	ClosedAt       *time.Time                     `json:"closed_at,omitempty" doc:"When the tenant was closed"`
-	PurgeAfter     *time.Time                     `json:"purge_after,omitempty" doc:"When the tenant leaves the registry"`
+	PurgeAfter     *time.Time                     `json:"purge_after,omitempty" doc:"When the retention after closing ends. Nothing is erased by this date alone"`
 	CreatedAt      time.Time                      `json:"created_at" doc:"When the tenant was created"`
 	UpdatedAt      time.Time                      `json:"updated_at" doc:"When the tenant last changed"`
 }

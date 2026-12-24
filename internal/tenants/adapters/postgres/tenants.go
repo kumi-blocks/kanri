@@ -287,6 +287,19 @@ WHERE identity_desired_version > identity_applied_version AND removed_at IS NULL
 	return pending, now.Sub(*oldest), nil
 }
 
+func (s *Store) ListOverdueErasures(ctx context.Context, now time.Time) ([]domain.OverdueErasure, error) {
+	rows, err := s.db.ReadQuerier(ctx).Query(ctx, `SELECT id, purge_after FROM tenants
+WHERE status = 'closed' AND removed_at IS NULL AND purge_after <= $1 ORDER BY purge_after`, now)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list overdue erasures: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[domain.OverdueErasure])
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list overdue erasures: %w", err)
+	}
+	return list, nil
+}
+
 // Resolver is the kumi-auth resolver of Kanri: every tenant it knows, the platform one included.
 type Resolver struct {
 	store *Store

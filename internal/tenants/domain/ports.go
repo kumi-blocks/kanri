@@ -58,6 +58,17 @@ type IdentityQueue interface {
 	ReadIdentityLag(ctx context.Context, now time.Time) (pending int, oldest time.Duration, err error)
 }
 
+// OverdueErasure is a closed tenant whose retention ended and whose data nobody confirmed as erased.
+type OverdueErasure struct {
+	TenantID   ids.UUID
+	PurgeAfter time.Time
+}
+
+type ErasureReader interface {
+	// ListOverdueErasures starts with the tenant that waits the longest.
+	ListOverdueErasures(ctx context.Context, now time.Time) ([]OverdueErasure, error)
+}
+
 type PublishedVersion struct {
 	TenantID ids.UUID
 	Version  int64
@@ -81,8 +92,6 @@ type RegistryPublication interface {
 	HasUnpublishedTenants(ctx context.Context) (bool, error)
 	ListRecordedVersions(ctx context.Context) ([]RecordedVersion, error)
 	ListPublishedVersions(ctx context.Context) ([]PublishedVersion, error)
-	ListDueRemovals(ctx context.Context, now time.Time) ([]ids.UUID, error)
-	MarkRemoved(ctx context.Context, id ids.UUID, now time.Time) error
 }
 
 // RegistryTopic is the Kafka side of kanri.tenant.v1.

@@ -10,6 +10,7 @@ same commit that changes the behavior.
 - Nagare and Kiroku are extensions, never products (ADR 41). A plan only limits them. Only the customer's admin turns them on and off. Never add a way for an operator to do it.
 - `licenses` is append only (a trigger refuses the rest), and its queries always take `tenant_id`: Kanri has no RLS, so the SQL is what isolates tenants.
 - The heartbeat stops while any tenant has a version the topic does not have. The topic audit (at start and every 10 min) publishes it again.
+- A closed tenant stays in the registry after its 90 days of retention. The deadline alone never publishes a tombstone: it would tell the products to forget a tenant whose data they still have (ADR 44). The `worker` only warns and counts it in `kanri_erasure_overdue`.
 - Kanri owns the tenant, its contract, its extensions, its licenses and the plan catalog. It does not sign licenses: the `kumi-license` CLI does, offline. Kagi owns people, apps, IdPs and keys. Kanri reaches Kagi only through `PUT /v1/tenants/{tenant_id}` with the desired state, as `service:kanri`, proved by its own key.
 - Products learn tenant state only from the `kanri.tenant.v1` registry (`kumi-tenancy/registry`). Do not add per-tenant calls from a product to Kanri.
 - Kanri creates nothing inside the products. Product data is isolated by RLS on `tid` (ADR 21).

@@ -140,26 +140,6 @@ func (r *Registry) ListPublishedVersions(ctx context.Context) ([]domain.Publishe
 	return list, nil
 }
 
-func (r *Registry) ListDueRemovals(ctx context.Context, now time.Time) ([]ids.UUID, error) {
-	rows, err := r.db.ReadQuerier(ctx).Query(ctx, `SELECT id FROM tenants
-WHERE status = 'closed' AND removed_at IS NULL AND purge_after <= $1 AND published_version = version ORDER BY purge_after`, now)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list due removals: %w", err)
-	}
-	list, err := pgx.CollectRows(rows, pgx.RowTo[ids.UUID])
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list due removals: %w", err)
-	}
-	return list, nil
-}
-
-func (r *Registry) MarkRemoved(ctx context.Context, id ids.UUID, now time.Time) error {
-	if _, err := r.db.ReadQuerier(ctx).Exec(ctx, `UPDATE tenants SET removed_at = $2, updated_at = $2 WHERE id = $1`, id, now); err != nil {
-		return fmt.Errorf("postgres: mark tenant removed: %w", err)
-	}
-	return nil
-}
-
 type registryBatch struct {
 	tx    pgx.Tx
 	topic string

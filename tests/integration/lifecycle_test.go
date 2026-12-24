@@ -10,8 +10,11 @@ import (
 	"github.com/kumi-blocks/libs/kumi-core/go/errs"
 	"github.com/kumi-blocks/libs/kumi-core/go/ids"
 	"github.com/kumi-blocks/libs/kumi-events/go/auditfact"
-	"github.com/kumi-blocks/libs/kumi-events/go/cloudevent"
 	"github.com/kumi-blocks/libs/kumi-tenancy/go/registry"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"github.com/kumi-blocks/kanri/internal/platform/bootstrap"
 )
 
 func admit(t *testing.T, reg *registry.Registry, product string, id ids.UUID) string {
@@ -32,7 +35,7 @@ func admit(t *testing.T, reg *registry.Registry, product string, id ids.UUID) st
 
 // TestTenantLifecycle drives a tenant from creation to removal through the API, the worker and a product reading
 // kanri.tenant.v1: provisioning until Kagi applies, active, suspended, reactivated, closed by two operators with the
-// approver in the closing fact, and removed from the registry 90 days later by the kanri job.
+// approver in the closing fact, and still in the registry after the 90 days, because nobody erased its data.
 func TestTenantLifecycle(t *testing.T) {
 	h := newHarness(t)
 	h.createStarterPlan()
@@ -43,9 +46,9 @@ func TestTenantLifecycle(t *testing.T) {
 	checkActivation(t, h, reg, id)
 	checkSuspension(t, h, reg, id)
 	checkClose(t, h, reg, id)
-	checkRemoval(t, h, reg, id)
+	checkOverdue(t, h, reg, id)
 
-	want := []string{"tenant.created", "tenant.activated", "tenant.suspended", "tenant.reactivated", "tenant.close_requested", "tenant.closed", "tenant.removed"}
+	want := []string{"tenant.created", "tenant.activated", "tenant.suspended", "tenant.reactivated", "tenant.close_requested", "tenant.closed"}
 	if actions := h.listAuditActions(id); !slices.Equal(actions, want) {
 		t.Fatalf("audit fact actions = %v, want %v", actions, want)
 	}
@@ -150,25 +153,65 @@ func checkClose(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
 	h.expect(h.send(ana.token(), "POST", path+"/reactivate", newKey(), map[string]any{}), 409, "KANRI-0002")
 }
 
-func checkRemoval(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
+// checkOverdue proves that the deadline alone removes nothing: the tombstone would tell the products to forget a tenant
+// whose data they still have (ADR 44).
+func checkOverdue(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
 	t.Helper()
+	reader := sdkmetric.NewManualReader()
+	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+	if err := bootstrap.RegisterErasureMetrics(meter, h.modules.Tenants, h.clock); err != nil {
+		t.Fatal(err)
+	}
 	h.clock.Advance(89 * 24 * time.Hour)
-	h.publish()
-	if _, ok := reg.Lookup(id); !ok {
-		t.Fatal("tenant removed before 90 days")
+	if count, age := readOverdue(t, reader); count != 0 || age != 0 {
+		t.Fatalf("overdue before 90 days = %d, %v s", count, age)
 	}
-	h.clock.Advance(24 * time.Hour)
+	h.clock.Advance(48 * time.Hour)
 	h.publish()
-	h.eventually("tombstone applied", func() bool {
-		_, ok := reg.Lookup(id)
-		return !ok
-	})
-	removed := h.readFact(id, "tenant.removed")
-	if removed.tenantID != id || removed.fact.Operator != nil || removed.fact.ActorLabel != "" ||
-		removed.headers[cloudevent.HeaderActorID] != "kanri" || removed.headers[cloudevent.HeaderActorType] != cloudevent.ActorSystem {
-		t.Fatalf("removed fact = %+v %v in trail %s", removed.fact, removed.headers, removed.tenantID)
+	if count, age := readOverdue(t, reader); count != 1 || age < (24*time.Hour).Seconds() || age > (25*time.Hour).Seconds() {
+		t.Fatalf("overdue = %d, %v s, want 1 tenant for about a day", count, age)
 	}
-	h.expect(h.send(ana.token(), "GET", "/kanri/v1/tenants/"+id.String(), "", nil), 404, "KANRI-0005")
+	if _, err := h.worker.Audit.Execute(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	versions, err := h.topic.ReadVersions(h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := versions[id]; !ok {
+		t.Fatal("the deadline took the tenant out of the topic")
+	}
+	h.waitForStatus(reg, id, "closed")
+	if code := admit(t, reg, "kura", id); code != "KUMI-0013" {
+		t.Fatalf("overdue tenant answered %q, want KUMI-0013", code)
+	}
+	if got := h.getTenant(id)["status"]; got != "closed" {
+		t.Fatalf("status of the overdue tenant = %v, want closed", got)
+	}
+}
+
+func readOverdue(t *testing.T, reader sdkmetric.Reader) (count int64, age float64) {
+	t.Helper()
+	var collected metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &collected); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			switch data := m.Data.(type) {
+			case metricdata.Gauge[int64]:
+				count = data.DataPoints[0].Value
+			case metricdata.Gauge[float64]:
+				age = data.DataPoints[0].Value
+			}
+			found++
+		}
+	}
+	if found != 2 {
+		t.Fatalf("metrics = %+v, want the count and the age", collected.ScopeMetrics)
+	}
+	return count, age
 }
 
 func TestCloseRequestExpiresAfter24Hours(t *testing.T) {

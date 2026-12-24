@@ -42,7 +42,7 @@ func (h Handlers) registerLifecycle(api huma.API) {
 	huma.Register(api, declare(httpkit.NewOperation(huma.Operation{
 		OperationID: "approveTenantClose", Method: http.MethodPost, Path: "/v1/tenants/{tenant_id}/close/approve", Tags: []string{"Tenants"},
 		Summary:     "Approve closing a tenant",
-		Description: "Closes the tenant when an operator other than the one who asked approves. The tenant leaves the registry 90 days later. " + freshMFA,
+		Description: "Closes the tenant when an operator other than the one who asked approves. Its data is kept for at least 90 days, and it stays in the registry until every service confirms that the data was erased. " + freshMFA,
 	}, ScopeLifecycle, "write"), lifecycleErrors(domain.ErrCloseNotApproved)...), h.approveClose)
 }
 

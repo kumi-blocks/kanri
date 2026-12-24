@@ -36,6 +36,7 @@ import (
 const (
 	serviceName = "platform-kanri"
 	eventSource = "/kanri"
+	meterName   = "github.com/kumi-blocks/kanri"
 )
 
 func Run(ctx context.Context, version string) error {
@@ -142,6 +143,7 @@ func addAccessAudit(a *app.App, cfg Config) (*accessaudit.Recorder, error) {
 type Worker struct {
 	Publish  *tenantscmd.PublishRegistry
 	Audit    *tenantscmd.AuditRegistry
+	Erasures *tenantscmd.ReportOverdueErasures
 	Identity *tenantscmd.ReconcileIdentity
 }
 
@@ -153,9 +155,10 @@ func NewWorker(m *Modules, topic *kafka.Topic, producer *kgo.Client, identity *k
 	}
 	w := &Worker{
 		Publish: tenantscmd.NewPublishRegistry(tenantscmd.PublishRegistryDeps{Relay: r, Publication: m.Registry, Topic: topic,
-			Audit: m.Lifecycle.Audit, Clock: m.Clock, Logger: m.Logger, CheckpointEvery: checkpointEvery}),
+			Clock: m.Clock, CheckpointEvery: checkpointEvery}),
 		Audit: tenantscmd.NewAuditRegistry(tenantscmd.AuditRegistryDeps{LifecycleDeps: m.Lifecycle, UnitOfWork: m.DB,
 			Publication: m.Registry, Topic: topic, Logger: m.Logger}),
+		Erasures: tenantscmd.NewReportOverdueErasures(tenantscmd.ReportOverdueErasuresDeps{Erasures: m.Tenants, Clock: m.Clock, Logger: m.Logger}),
 	}
 	if identity != nil {
 		w.Identity = tenantscmd.NewReconcileIdentity(tenantscmd.ReconcileIdentityDeps{LifecycleDeps: m.Lifecycle, UnitOfWork: m.DB,
@@ -200,6 +203,11 @@ func addWorker(ctx context.Context, a *app.App, cfg Config, m *Modules, platform
 		logger.WarnContext(ctx, "tenant topic not compared at start, the next pass tries again", "error", err)
 	}
 	a.AddWorker(app.NewPollingLoop("registry-audit", cfg.AuditEvery, logger, auditRegistry))
+	a.AddWorker(app.NewPollingLoop("overdue-erasures", cfg.AuditEvery, logger, w.Erasures.Execute))
+	if err = RegisterErasureMetrics(otel.Meter(meterName), m.Tenants, m.Clock); err != nil {
+		producer.Close()
+		return nil, err
+	}
 	if w.Identity != nil {
 		a.AddWorker(app.NewPollingLoop("identity-reconcile", cfg.IdentityInterval, logger, func(ctx context.Context) error {
 			_, identityErr := w.Identity.Execute(ctx)
@@ -235,8 +243,36 @@ func openClientRing(ctx context.Context, cfg Config, logger *slog.Logger) (*serv
 	return ring, ring.Ensure(ctx)
 }
 
+// RegisterErasureMetrics exports what an alert watches: above zero, a closed tenant is past its retention.
+func RegisterErasureMetrics(meter metric.Meter, store *tenantspg.Store, c clock.Clock) error {
+	overdue, err := meter.Int64ObservableGauge("kanri_erasure_overdue", metric.WithDescription("Closed tenants past their retention whose data was not erased"))
+	if err != nil {
+		return fmt.Errorf("register kanri_erasure_overdue: %w", err)
+	}
+	oldest, err := meter.Float64ObservableGauge("kanri_erasure_oldest_overdue_seconds", metric.WithUnit("s"),
+		metric.WithDescription("Time since the retention of the most overdue closed tenant ended"))
+	if err != nil {
+		return fmt.Errorf("register kanri_erasure_oldest_overdue_seconds: %w", err)
+	}
+	_, err = meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+		now := c.Now()
+		list, readErr := store.ListOverdueErasures(ctx, now)
+		if readErr != nil {
+			return readErr
+		}
+		var age time.Duration
+		if len(list) > 0 {
+			age = now.Sub(list[0].PurgeAfter)
+		}
+		o.ObserveInt64(overdue, int64(len(list)))
+		o.ObserveFloat64(oldest, age.Seconds())
+		return nil
+	}, overdue, oldest)
+	return err
+}
+
 func registerIdentityMetrics(store *tenantspg.Store, c clock.Clock) error {
-	meter := otel.Meter("github.com/kumi-blocks/kanri")
+	meter := otel.Meter(meterName)
 	pending, err := meter.Int64ObservableGauge("kanri_identity_pending", metric.WithDescription("Tenants whose Kagi state is behind"))
 	if err != nil {
 		return fmt.Errorf("register kanri_identity_pending: %w", err)

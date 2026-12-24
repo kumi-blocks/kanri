@@ -16,7 +16,7 @@ O Kanri não guarda pessoas nem credenciais (são do Kagi) e não cria nada por 
 | Deployment | `RUN_MODE` | O que roda |
 |---|---|---|
 | `platform-kanri-api` | `api` | as rotas `/kanri/v1/...` |
-| `platform-kanri-worker` | `worker` | relay do outbox para `kanri.tenant.v1` e `kanri.audit.v1`, batimento a cada 30 s, remoção 90 dias após o encerramento, conferência do tópico no início e a cada 10 min e reconciliação com o Kagi |
+| `platform-kanri-worker` | `worker` | relay do outbox para `kanri.tenant.v1` e `kanri.audit.v1`, batimento a cada 30 s, aviso de tenant encerrado há mais de 90 dias com dados por apagar, conferência do tópico no início e a cada 10 min e reconciliação com o Kagi |
 
 `RUN_MODE=all` roda os dois no mesmo processo. O `worker` cria o tópico do registro (compactado, 1 partição) e não sobe se ele existir com outra configuração; cria também `kanri.audit.v1` (3 partições, 7 dias) se ele não existir.
 
@@ -120,7 +120,7 @@ make run              # build, migrate up e o processo, com KUMI_ENV=local
 | `API_DOCS_MODE` | `public` | `public`, `protected` ou `off` |
 | `AUDIT_ACCESS_READS`, `AUDIT_SETTINGS_TOPIC`, `AUDIT_DEFAULT_READS` | `off`, `kiroku.settings.v1`, `sensitive` | registro de acesso para o Kiroku (`kumi-auth/accessaudit`); com `kiroku` lê a política de `KAFKA_BROKERS` |
 
-Métricas do `worker`: `kanri_identity_pending` e `kanri_identity_oldest_pending_seconds`.
+Métricas do `worker`: `kanri_identity_pending`, `kanri_identity_oldest_pending_seconds`, `kanri_erasure_overdue` e `kanri_erasure_oldest_overdue_seconds`. As duas últimas contam os tenants encerrados cujo prazo de 90 dias venceu sem remoção (ADR 44): acima de zero pede alerta. O log do `worker` diz quais são.
 
 ## Testar
 
@@ -134,7 +134,7 @@ O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge n
 
 `TestTheKanriAppliesATenantInARealKagiWithItsOwnKey` compila e sobe o Kagi de verdade quando `KANRI_E2E_KAGI_DIR` aponta para o repositório dele, como o `integration.yml` faz; sem ela, é pulado.
 
-`make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, a remoção após 90 dias, a perda do tópico, a quarentena, a idempotência, as falhas do Kagi, a migração de um banco com tenants, as extensões, as licenças e o isolamento entre tenants.
+`make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, o tenant encerrado que passa dos 90 dias, a perda do tópico, a quarentena, a idempotência, as falhas do Kagi, a migração de um banco com tenants, as extensões, as licenças e o isolamento entre tenants.
 
 `TestTheCLISignsTheDraft` leva o rascunho à CLI de verdade quando `KUMI_LICENSE_CLI` aponta para um binário do `kumi-license`; sem ela, é pulado.
 
