@@ -130,7 +130,7 @@ Métricas do `worker`: `kanri_identity_pending` e `kanri_identity_oldest_pending
 | `make lint` | gofmt, `go vet`, golangci-lint, squawk nas migrações (`migrate-lint`) e o contrato igual ao do código (`api-lint`) | |
 | `make test-integration` | integração em `tests/integration` | Docker |
 
-O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge no `develop`. A integração roda pelo `integration.yml`, disparado à mão (`workflow_dispatch`).
+O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge no `develop`. A integração roda pelo `integration.yml`, em todo PR e também à mão (`workflow_dispatch`).
 
 `TestTheKanriAppliesATenantInARealKagiWithItsOwnKey` compila e sobe o Kagi de verdade quando `KANRI_E2E_KAGI_DIR` aponta para o repositório dele, como o `integration.yml` faz; sem ela, é pulado.
 
