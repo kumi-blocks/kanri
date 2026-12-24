@@ -134,6 +134,8 @@ O CI (`.github/workflows/ci.yml`) roda `make build lint test` em PR e em merge n
 
 Antes de todo push na `develop` que mude mais que Markdown, rode `make pre-push` com o Docker de pé, já com o `git pull --rebase` feito. Se a `develop` andar durante a rodada, faça o rebase e repita só quando os commits novos mexerem no código que a sua mudança usa ou altera. Ele roda o mesmo que o CI e mais as suítes que precisam de Docker (`make test-integration`, com o Kagi de `../kagi`). Essas o CI não roda, para poupar os minutos do Actions: o `integration.yml` só sobe à mão (`workflow_dispatch`). O `pre-push` também falha quando o código alcança uma vulnerabilidade publicada (`make vuln`, com o govulncheck) ou quando um commit novo traz um segredo (`make secrets`, com o gitleaks).
 
+O `make contract-gate`, que o `pre-push` roda, compara o contrato com o da `develop` remota e recusa a quebra sem motivo. O motivo vai no fim da mensagem do commit que quebra: `Api-Breaking: <motivo>`.
+
 `TestTheKanriAppliesATenantInARealKagiWithItsOwnKey` compila e sobe o Kagi de verdade quando `KANRI_E2E_KAGI_DIR` aponta para o repositório dele, como o `integration.yml` faz; sem ela, é pulado.
 
 `make test-integration` sobe Postgres e Redpanda com Testcontainers e um Kagi falso fiel ao contrato acima. Cobre o ciclo de vida inteiro, a leitura do tópico por um produto (`kumi-tenancy/registry`), o digest do batimento, o tenant encerrado que passa dos 90 dias, a perda do tópico, a quarentena, a idempotência, as falhas do Kagi, a migração de um banco com tenants, as extensões, as licenças e o isolamento entre tenants.
