@@ -72,15 +72,18 @@ func (h *harness) readFact(trail ids.UUID, action string) recordedFact {
 }
 
 // readOperatorFact checks that the act of an operator is in the trail of the tenant and in the platform's, the same but
-// for the id, and answers the one of the tenant.
+// for the id and for the name of the operator, which only the platform's has, and answers the one of the tenant.
 func (h *harness) readOperatorFact(id ids.UUID, action string) recordedFact {
 	h.t.Helper()
 	own, platform := h.readFact(id, action), h.readFact(platformTenant, action)
 	if own.id == platform.id || own.fact.ID == platform.fact.ID {
 		h.t.Fatalf("%s has the same id in both trails", action)
 	}
+	if platform.fact.ActorLabel == "" {
+		h.t.Fatalf("%s: the trail of the platform does not name the operator", action)
+	}
 	copied := platform.fact
-	copied.ID = own.fact.ID
+	copied.ID, copied.ActorLabel = own.fact.ID, ""
 	if !reflect.DeepEqual(copied, own.fact) || own.fact.Operator == nil {
 		h.t.Fatalf("%s: trail of the tenant has %+v, platform's has %+v", action, own.fact, platform.fact)
 	}
@@ -110,13 +113,14 @@ func (h *harness) findPublishedFact(id ids.UUID) *kgo.Record {
 	}
 }
 
-func checkOperator(t *testing.T, f recordedFact, label string, want auditfact.Operator) {
+// checkOperator wants the operator in the trail of a customer by the id alone (ADR 27).
+func checkOperator(t *testing.T, f recordedFact, want auditfact.Operator) {
 	t.Helper()
 	if f.fact.Operator == nil || *f.fact.Operator != want {
 		t.Fatalf("operator = %+v, want %+v", f.fact.Operator, want)
 	}
-	if f.fact.ActorLabel != label {
-		t.Fatalf("actor label = %q, want %q", f.fact.ActorLabel, label)
+	if f.fact.ActorLabel != "" {
+		t.Fatalf("the customer sees the name of the operator: %q", f.fact.ActorLabel)
 	}
 	if f.headers[cloudevent.HeaderActorID] != want.ID || f.headers[cloudevent.HeaderActorType] != cloudevent.ActorUser {
 		t.Fatalf("actor headers = %v, want %s user", f.headers, want.ID)
@@ -174,7 +178,7 @@ func TestOperatorActionGoesToBothTrails(t *testing.T) {
 	case f.fact.Reason != "payment", f.fact.Version == 0, f.fact.Details["note"] != "invoice 42", f.fact.OccurredAt.IsZero():
 		t.Fatalf("fact = %+v", f.fact)
 	}
-	checkOperator(t, f, ana.name, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "payment", MFA: true})
+	checkOperator(t, f, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "payment", MFA: true})
 
 	h.publish()
 	if copied := h.findPublishedFact(h.readFact(platformTenant, "tenant.suspended").id); kafkatest.ReadHeader(copied, cloudevent.HeaderTenantID) != platformTenant.String() {
@@ -188,7 +192,7 @@ func TestOperatorActionGoesToBothTrails(t *testing.T) {
 		t.Fatalf("published headers = %v", kafkatest.ReadHeaders(record))
 	}
 	var published auditfact.Fact
-	if err := json.Unmarshal(record.Value, &published); err != nil || published.Operator == nil || published.ActorLabel != ana.name {
+	if err := json.Unmarshal(record.Value, &published); err != nil || published.Operator == nil || published.ActorLabel != "" {
 		t.Fatalf("published fact = %s %v", record.Value, err)
 	}
 	var raw struct {

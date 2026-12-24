@@ -138,12 +138,12 @@ func checkClose(t *testing.T, h *harness, reg *registry.Registry, id ids.UUID) {
 		t.Fatalf("closed tenant = %v", closed)
 	}
 	requested := h.readOperatorFact(id, "tenant.close_requested")
-	checkOperator(t, requested, ana.name, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended", MFA: true})
+	checkOperator(t, requested, auditfact.Operator{ID: ana.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended", MFA: true})
 	approved := h.readOperatorFact(id, "tenant.closed")
 	if approved.fact.Details["requested_by"] != ana.subject {
 		t.Fatalf("closed fact = %+v in trail %s", approved.fact, id)
 	}
-	checkOperator(t, approved, bruno.name, auditfact.Operator{ID: bruno.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended",
+	checkOperator(t, approved, auditfact.Operator{ID: bruno.subject, Role: auditfact.RoleKumiOperator, Reason: "contract ended",
 		MFA: true, ApprovedBy: bruno.subject})
 	h.publish()
 	h.waitForStatus(reg, id, "closed")

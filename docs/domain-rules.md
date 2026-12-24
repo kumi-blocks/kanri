@@ -5,7 +5,7 @@ same commit that changes the behavior.
 
 - Every route declares exactly one scope, and every scope is declared in the module's `ListScopes` (`x-kumi-scopes`, ADR 32) with its `callers` and `tenant` (ADR 42). `kumi-auth` decides who calls: never compare the tenant, the client or the amr of a token in a handler (`TestOnlyKumiAuthTellsCallersApart`). A change that widens the matrix needs a reason in the commit. Every write that changes a tenant, a plan, an extension or a license is `fresh_mfa` (ADR 40), which `kumi-auth` enforces. `TestEveryRouteRefusesWhoItsScopeDoesNotTake` checks every route against every caller, in both installations.
 - Every change writes its `kanri.audit.recorded.v1` fact to the outbox in the same transaction as the change. The `worker` relays it. There is no `audit_log` table. What an operator does to a customer goes to both trails, the customer's and the platform's (`audit.Log` does it). So does every license event.
-- Audit facts never carry e-mail or phone. The operator block has `sub`, role, reason, MFA and the approver only.
+- Audit facts never carry e-mail or phone. The operator block has `sub`, role, reason, MFA and the approver only. The name of an operator goes to the platform's trail, never to the customer's, which knows the operator by the id (ADR 27).
 - A published plan version never changes. Change a plan by publishing a new version.
 - Nagare and Kiroku are extensions, never products (ADR 41). A plan only limits them. Only the customer's admin turns them on and off. Never add a way for an operator to do it.
 - `licenses` is append only (a trigger refuses the rest), and its queries always take `tenant_id`: Kanri has no RLS, so the SQL is what isolates tenants.

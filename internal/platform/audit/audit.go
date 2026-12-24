@@ -26,7 +26,8 @@ const (
 )
 
 // Actor is the verified caller of a change, or the system for the workers. Name is the display name from the name
-// claim: it goes only in the erasable actor label, never in the signed details (ADR 27).
+// claim: it goes only in the erasable actor label, never in the signed details, and never to a customer when the actor is
+// an operator (ADR 27).
 type Actor struct {
 	Subject  string
 	ClientID string
@@ -156,8 +157,10 @@ func (l Log) isForeign(e Entry, trail ids.UUID) bool {
 	return l.isPlatform(trail) && !e.Actor.isOperator()
 }
 
+// readLabel keeps the name of each side at home: the customer sees that Kumi acted, and by which id, not who the operator
+// is (ADR 27).
 func (l Log) readLabel(e Entry, trail ids.UUID) string {
-	if l.isForeign(e, trail) {
+	if l.isForeign(e, trail) || (e.Actor.isOperator() && !l.isPlatform(trail)) {
 		return ""
 	}
 	return e.Actor.ReadLabel()
@@ -171,7 +174,7 @@ func (l Log) readClientIP(ctx context.Context, e Entry, trail ids.UUID) string {
 }
 
 // buildOperator fills the operator block when an operator acts on a customer tenant: id, role, reason and MFA, equal in
-// both trails; the name goes in the actor label.
+// both trails; the name goes only in the actor label of the platform's.
 func (l Log) buildOperator(e Entry) *auditfact.Operator {
 	if !e.Actor.isOperator() || e.TenantID.IsNil() || l.isPlatform(e.TenantID) {
 		return nil

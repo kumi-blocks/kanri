@@ -21,14 +21,15 @@ func TestTheTrailsOfAnAct(t *testing.T) {
 		trails      []ids.UUID
 		hasOperator bool
 		label       string
+		ownLabel    string
 		clientIP    string
 	}{
-		"operator on a customer":              {Entry{Actor: operator, TenantID: customer}, both, true, "Ana", clientIP},
-		"operator on a plan":                  {Entry{Actor: operator}, []ids.UUID{platform}, false, "Ana", clientIP},
-		"operator on the platform":            {Entry{Actor: operator, TenantID: platform}, []ids.UUID{platform}, false, "Ana", clientIP},
-		"customer on its own":                 {Entry{Actor: person, TenantID: customer}, []ids.UUID{customer}, false, "", ""},
-		"customer that downloads its license": {Entry{Actor: person, TenantID: customer, OfPlatform: true}, both, false, "", ""},
-		"worker on a customer":                {Entry{Actor: System, TenantID: customer}, []ids.UUID{customer}, false, "", ""},
+		"operator on a customer":              {Entry{Actor: operator, TenantID: customer}, both, true, "Ana", "", clientIP},
+		"operator on a plan":                  {Entry{Actor: operator}, []ids.UUID{platform}, false, "Ana", "", clientIP},
+		"operator on the platform":            {Entry{Actor: operator, TenantID: platform}, []ids.UUID{platform}, false, "Ana", "", clientIP},
+		"customer on its own":                 {Entry{Actor: person, TenantID: customer}, []ids.UUID{customer}, false, "", "Customer", ""},
+		"customer that downloads its license": {Entry{Actor: person, TenantID: customer, OfPlatform: true}, both, false, "", "Customer", ""},
+		"worker on a customer":                {Entry{Actor: System, TenantID: customer}, []ids.UUID{customer}, false, "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := log.listTrails(tc.entry); !slices.Equal(got, tc.trails) {
@@ -39,6 +40,9 @@ func TestTheTrailsOfAnAct(t *testing.T) {
 			}
 			if got := log.readLabel(tc.entry, platform); got != tc.label {
 				t.Errorf("label in the platform trail = %q, want %q", got, tc.label)
+			}
+			if got := log.readLabel(tc.entry, customer); got != tc.ownLabel {
+				t.Errorf("label in the trail of the customer = %q, want %q", got, tc.ownLabel)
 			}
 			if got := log.readClientIP(ctx, tc.entry, platform); got != tc.clientIP {
 				t.Errorf("address in the platform trail = %q, want %q", got, tc.clientIP)
