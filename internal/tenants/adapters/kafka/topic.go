@@ -74,7 +74,7 @@ func (t *Topic) EnsureAuditTopic(ctx context.Context) error {
 		"cleanup.policy": new(topic.CleanupPolicy),
 		"retention.ms":   new(strconv.FormatInt(topic.Retention.Milliseconds(), 10)),
 	}
-	resp, err := t.admin.CreateTopic(ctx, int32(topic.Partitions), t.cfg.Replication, configs, topic.Name)
+	resp, err := t.admin.CreateTopic(ctx, int32(topic.Partitions), t.cfg.Replication, configs, topic.Name) //nolint:gosec // a constant of kumi-events
 	if err == nil {
 		err = resp.Err
 	}
